@@ -281,6 +281,25 @@
 # and a deeper cut goes before a system prompt. Default 64.
 # export BLOCK_BUDGET_GB=80
 
+# The front of a system prompt that sessions share, kept as one opening, so a
+# new session whose prompt differs only in its tail (a date, a directory) loads
+# it. The router finds the front by comparing prompts, which needs two
+# different sessions first, and then it is the part every one of them shares.
+# PREFIX_MARKERS names the start of the tail, so one session is enough: texts
+# separated by |, and the front ends at the start of the line holding the
+# earliest of them. Mind that whatever comes before the marker is in the front:
+# a project's own AGENTS.md text makes a front for each project (the newest
+# PREFIX_KEEP=4 are kept). Leave it empty unless every session has the same
+# text up to the tail. PREFIX_PIN=0 turns the feature off.
+# export PREFIX_MARKERS='<env>'
+# export PREFIX_PIN=1
+# export PREFIX_KEEP=4
+
+# Model ids that name a role. A request for one while no backend that is up
+# lists it among its --alias names is answered 409 instead of by whatever model
+# is loaded. Comma separated. Default coder,heavy; empty turns the check off.
+# export ROLE_IDS=coder,heavy
+
 # Extra backend paths the router forwards, comma separated. The router serves
 # the two chat apis and a short list of endpoints a client asks about itself,
 # and refuses the rest. The backends run with --agent, which is shell and file

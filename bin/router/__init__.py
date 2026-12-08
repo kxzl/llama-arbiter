@@ -39,8 +39,10 @@ from .pool.machine import (GPU_CMD, Flow, History, Machine,
 from .pool.pool import Pool, disk_summary
 from .pool.turn import (Ask, Turn, capture, how_started, name_conversation,
                         timing_fields)
-from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, closes,
-                            common_prefix, content_size,
+from .protocol.body import (IGNORED_KEYS, SYSTEM_ROLES, asked_model, closes,
+                            common_prefix, content_size, line_start, marker_cut,
+                            shared_front,
+                            prefix_anchor, prefix_key, system_source,
                             deepest_shared, hoist_system, leading_system,
                             message_shape, prompt_cuts, read_only,
                             tool_errors, with_template_effort,
@@ -101,4 +103,5 @@ __all__ = ["ANTHROPIC_PING", "AnthropicSplice", "Ask", "CONFIG_FILES",
     "timing_fields", "token_estimate", "trim_openings", "wants_ping",
     "wants_stream", "wants_usage", "with_cache_write", "with_usage", "without_ignored",
     "worth_keeping", "Models", "asked_model", "build_models", "store_for",
-    "model_fields"]
+    "model_fields", "marker_cut", "prefix_anchor", "prefix_key", "system_source",
+    "line_start", "shared_front"]

@@ -28,7 +28,7 @@ from dataclasses import dataclass
 
 from ..identity import conversation_id, once_key, prompt_key, short_key
 from ..protocol.systemone import SYSTEMONE_UP, answers, systemone_largest
-from ..protocol.body import (hoist_system, prompt_cuts, read_only,
+from ..protocol.body import (asked_model, hoist_system, prompt_cuts, read_only,
                              tool_errors, wants_stream, with_template_effort)
 from ..protocol.sse import opening_event
 from ..sizing import request_cost
@@ -198,6 +198,14 @@ class Turn:
                                     f"The largest backend holds {largest}.")
         if not largest:
             return client.fail(503, "no backend is up yet")
+
+        # A role id (coder, heavy) that no backend that is up answers to would
+        # be served by whatever model is loaded, and the client would never
+        # learn it got another one. Before anything is claimed or read.
+        refused = None if ask.plan else pool.role_refusal(
+            asked_model(ask.body, pool.tuning.role_ids))
+        if refused:
+            return client.fail(409, refused)
 
         conv, conv_source = name_conversation(ask)
         work = "typed" if ask.plan else None

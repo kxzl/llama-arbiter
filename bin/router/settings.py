@@ -111,6 +111,25 @@ class Tuning:
                                       # to read, a fifth of a second to load.
     build_patience: float = 1800.0    # longest a request waits for another to
                                       # save the opening they share
+    # The front of a system prompt that does not change between sessions, kept
+    # as an opening of its own. A new session whose system prompt differs only
+    # in its tail (a date, a directory) loads it instead of reading it all.
+    prefix_pin: bool = True
+    # Text that starts the per-session tail of a system prompt. The opening
+    # ends at the start of the line holding the last one found. Empty: the
+    # router finds the shared front by comparing the system prompts it has
+    # seen, so the second different session is the first to gain.
+    prefix_markers: tuple = ()
+    prefix_keep: int = 4              # openings of this kind kept per tool
+                                      # list. The least recently loaded goes.
+    prefix_seen: int = 8              # system prompts remembered per tool list
+                                      # to compare the next one against
+
+    # -- model ids
+    # Ids that name a role, not a file. A request for one of these while no
+    # backend that is up lists it among its aliases is answered 409, not
+    # silently by whatever model is loaded.
+    role_ids: tuple = ("coder", "heavy")
 
     # -- moving a turn
     # A restored slot needs its context checkpoints in the state file, which
@@ -151,7 +170,14 @@ class Tuning:
         """The settings a machine overrides. Everything else is measured,
         and changing it means changing this file."""
         env = os.environ if env is None else env
+        markers = tuple(m for m in (env.get("PREFIX_MARKERS") or "").split("|") if m)
+        roles = env.get("ROLE_IDS")
         return cls(
+            prefix_pin=env.get("PREFIX_PIN", "1") == "1",
+            prefix_markers=markers,
+            prefix_keep=int(env.get("PREFIX_KEEP") or cls.prefix_keep),
+            role_ids=(cls.role_ids if roles is None else
+                      tuple(r.strip() for r in roles.split(",") if r.strip())),
             park_budget=int(float(env.get("PARK_BUDGET_GB") or 256) * 1024 ** 3),
             park_min_tokens=int(env.get("PARK_MIN_TOKENS") or 1024),
             block_budget=int(float(env.get("BLOCK_BUDGET_GB") or 64) * 1024 ** 3),

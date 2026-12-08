@@ -200,13 +200,101 @@ def start_key(base_key, text):
     return running.hexdigest()[:16]
 
 
+def system_source(messages, system):
+    """Where the system prompt's words are, for finding the front of it that
+    sessions share: (index, text). `index` is None when the text is the
+    request's own `system` field, else the place of the last system message
+    in the lead, the one a per-session tail is added to. ("", None) when
+    there is no plain-text system prompt."""
+    if system:
+        return None, system
+    last = None
+    for index, message in enumerate(messages or ()):
+        if not isinstance(message, dict) or message.get("role") not in SYSTEM_ROLES:
+            break
+        if isinstance(message.get("content"), str):
+            last = index
+    if last is None:
+        return None, ""
+    return last, messages[last]["content"]
+
+
+def prefix_anchor(tools, before, template, route):
+    """What a system prompt's shared front is shared under: the tools, the
+    messages ahead of the system message, the template's options and the
+    route that renders it. Not the text, which is what varies."""
+    said = json.dumps(["prefix", tools, before, template, route],
+                      sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(said.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def prefix_key(anchor, text):
+    """The name of the opening that holds this front of a system prompt."""
+    running = hashlib.sha256(f"{anchor}\x00system\x00".encode())
+    running.update(text.encode("utf-8", "replace"))
+    return running.hexdigest()[:16]
+
+
+def line_start(text, cut, least):
+    """Move a cut back to the start of a line whose first character is not
+    white space, or return None when that leaves less than `least`. The saved
+    front ends in a line break. Where the text goes on with a blank line or an
+    indent, the tokenizer joins the break with it into one token, and the
+    saved tokens then differ from the prompt's at their last place. A recurrent
+    model cannot step back from that, so the whole front would be read again."""
+    while cut >= least and (cut >= len(text) or text[cut].isspace()):
+        cut = text.rfind("\n", 0, cut - 1) + 1
+    return cut if cut >= least else None
+
+
+def shared_front(text, others, least):
+    """How many characters this system prompt shares at its front with the
+    ones seen before, cut at a line start, or None when nothing is shared
+    that is at least `least` long. The shortest cut that is still at least
+    half the longest: sessions that differ in a directory then share one
+    front instead of making a file each, while one odd prompt that shares
+    only a little does not cut it short for everyone."""
+    cuts = []
+    for other in others:
+        if other == text:
+            continue                    # the same prompt again
+        same = common_prefix(text, other)
+        cut = line_start(text, same.rfind("\n") + 1, least)
+        if cut:
+            cuts.append(cut)
+    if not cuts:
+        return None
+    floor = max(cuts) // 2
+    return min(cut for cut in cuts if cut >= floor)
+
+
+def marker_cut(text, markers, least):
+    """Where a marked tail starts: the start of the line that holds the
+    earliest of the markers' last places, or None when none is found or the
+    front is shorter than `least`. Each marker counts at its last place, so a
+    mention of it earlier in the prompt does not end the front there; the
+    earliest of them, so that a marker for the date does not move the cut
+    past a directory that comes before it. A cut at a line start keeps the
+    saved text and the text that follows it from joining into one token."""
+    places = [at for at in (text.rfind(m) for m in markers) if at >= 0]
+    if not places:
+        return None
+    return line_start(text, text.rfind("\n", 0, min(places)) + 1, least)
+
+
 def common_prefix(first, second):
     """The text two renderings share. It ends where the messages differ."""
     limit = min(len(first), len(second))
-    n = 0
-    while n < limit and first[n] == second[n]:
-        n += 1
-    return first[:n]
+    if first[:limit] == second[:limit]:
+        return first[:limit]
+    low, high = 0, limit            # first[:low] == second[:low] != at high
+    while high - low > 1:
+        mid = (low + high) // 2
+        if first[:mid] == second[:mid]:
+            low = mid
+        else:
+            high = mid
+    return first[:low]
 
 
 def request_shape(body):
@@ -417,3 +505,19 @@ def read_only(body):
     if "max_output_tokens" in fields:
         fields["max_output_tokens"] = 0
     return fields
+
+
+def asked_model(body, names):
+    """The `model` a request names when it is one of `names`, else None. Most
+    bodies are megabytes, so a body that does not even contain a name is
+    never parsed."""
+    if not names or not isinstance(body, (bytes, bytearray)):
+        return None
+    if not any(name.encode() in body for name in names):
+        return None
+    try:
+        fields = json.loads(body)
+    except Exception:
+        return None
+    model = fields.get("model") if isinstance(fields, dict) else None
+    return model if model in names else None

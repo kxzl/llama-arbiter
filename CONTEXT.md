@@ -102,6 +102,12 @@ A parked cache of the prompt prefix that new conversations start from, so that
 none of them has to read it again. Usually a system prompt.
 _Avoid_: block, prefix cache, template, preamble
 
+**Front**:
+The part of a system prompt that every session shares, up to where its
+per-session tail starts (a directory, a date). Parked as an opening of the
+base shelf, so a session with a new tail loads it and reads only the tail.
+_Avoid_: prefix pin, shared prefix
+
 **Cut**:
 A point in a prompt where a shared prefix can end. The router can park an
 opening there.

@@ -238,8 +238,17 @@ class FakeBackend:
 
     def __init__(self, name="be", slots=1, n_ctx=150000, model="fake-model",
                  busy_ms=20, save_ms=0, restore_ms=0, save_bytes=None,
-                 queue_wait=20.0, gate_wait=30.0, store=None, park_floor=None):
+                 queue_wait=20.0, gate_wait=30.0, store=None, park_floor=None,
+                 aliases=None, recurrent=False):
         self.name = name
+        # A hybrid model (recurrent layers) cannot reuse a slot's cache part
+        # way: it keeps the whole of what the slot holds or none of it. True
+        # makes the stub do the same, so a slot left over from another
+        # session reuses nothing unless its text is the front of the prompt.
+        self.recurrent = recurrent
+        # What --alias lists, for /v1/models. None: the server answers 404, as
+        # an older llama.cpp does.
+        self.aliases = aliases
         self.n_ctx = n_ctx
         self.model = model
         self.busy_s = busy_ms / 1000.0
@@ -393,7 +402,12 @@ class FakeBackend:
         extend the slot rather than rewind into it."""
         started = time.time()
         with self.lock:
-            slot.cached = shared_tokens(slot.held, prompt)
+            if self.recurrent:
+                slot.cached = (tokens_in(slot.held)
+                               if slot.held and prompt.startswith(slot.held)
+                               else 0)
+            else:
+                slot.cached = shared_tokens(slot.held, prompt)
             slot.n_prompt = tokens_in(prompt)
             slot.processed = 0
             slot.decoded = 0
@@ -493,6 +507,14 @@ class FakeBackend:
                 "default_generation_settings": {
                     "id": 0, "n_ctx": self.n_ctx,
                     "params": {"n_predict": -1, "seed": 0}}}
+
+    def models(self):
+        """/v1/models as llama.cpp answers it: the first alias is the id, the
+        whole --alias list is `aliases`."""
+        names = sorted(self.aliases)
+        return {"object": "list",
+                "data": [{"id": names[0], "aliases": names, "tags": [],
+                          "object": "model", "n_ctx": self.n_ctx}]}
 
     # A backend without patches/slots-report-the-prompt-size.patch answers
     # without n_prompt_tokens_total. Set by a test that wants the fallback.
@@ -616,6 +638,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return 200, json.dumps({"status": "ok"}).encode(), JSON
         if path == "/props":
             return 200, json.dumps(be.props()).encode(), JSON
+        if path in ("/v1/models", "/models") and be.aliases is not None:
+            return 200, json.dumps(be.models()).encode(), JSON
         if path == "/metrics":
             return 200, be.metrics().encode(), "text/plain; version=0.0.4"
         if path == "/slots" and self.command == "GET":

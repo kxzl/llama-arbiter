@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 from ..backends import by_place, generates, prefills
 from ..identity import copy_is_current, last_used, short_key, worth_keeping
 from ..protocol.body import (common_prefix, deepest_shared, head_of,
-                             lead_key, shared_start, start_key, template_route)
+                             lead_key, marker_cut, prefix_anchor, prefix_key,
+                             shared_front, shared_start, start_key, system_source,
+                             template_route)
 from ..settings import Tuning
 from ..sizing import VISION
 from ..store.backendlog import CacheWatch, read_config, read_vision
@@ -97,6 +99,9 @@ class Pool:
         # that answers without a socket.
         self.link = link or Link(post_timeout=self.tuning.post_timeout)
         self.backends = [dict(b, slots=1, n_ctx=0, busy=0, up=False, served=0, model="",
+                              # Every name the backend answers to, or None
+                              # while it has not said (or cannot).
+                              aliases=None,
                               stats={}, slots_detail=[], slot_prev={}, misses=0,
                               cache={}, draining=False, down_reason=None,
                               # slot id -> how many saves are reading it.
@@ -144,6 +149,9 @@ class Pool:
         self.starts = {}
         # Base key -> the last few messages that came after it.
         self.heads = {}
+        # Prefix anchor -> the last few system prompts seen under it, so the
+        # next one can be compared against them. Least recently used first.
+        self.sysheads = OrderedDict()
         self.waiting = 0          # requests with no free slot yet
         self.waiters = {}         # ticket -> the waiting request
         # The carried turns waiting for a generator slot, first come first,
@@ -557,6 +565,44 @@ class Pool:
         be["stats"] = stats(self.since_reset(be, value), accepted_positions(text),
                             value)
 
+    def _read_aliases(self, be):
+        """The names this backend answers to, from /v1/models: its id and the
+        rest of its --alias list. A backend that does not say (an older
+        server, a double with no such call) leaves the list None, and the
+        id check then lets every request through, as before."""
+        try:
+            listed = self.link.models(be)
+            names = set()
+            for row in (listed or {}).get("data") or ():
+                if isinstance(row, dict):
+                    names.add(row.get("id"))
+                    names.update(row.get("aliases") or ())
+            names.discard(None)
+            be["aliases"] = names or None
+        except Exception:
+            be["aliases"] = None
+
+    def role_refusal(self, model):
+        """Why a request for `model` must not be answered, or None. A role id
+        (Tuning.role_ids) names a model the owner expects to be loaded: asking
+        for `heavy` while the normal model runs would be answered by the normal
+        model, and nobody would know. Refused only when every backend that is
+        up has said what it answers to and none of them lists it. Any other
+        id, and any backend that has not said, is forwarded as before."""
+        if not model or model not in self.tuning.role_ids:
+            return None
+        with self.cv:
+            up = [be for be in self.backends if be["up"]]
+            if not up or any(be.get("aliases") is None for be in up):
+                return None
+            if any(model in be["aliases"] for be in up):
+                return None
+            loaded = sorted({name for be in up for name in be["aliases"]})
+        how = {"heavy": "heavy mode is not active; run arbiter-mode heavy",
+               "coder": "normal mode is not active; run arbiter-mode normal"}
+        return (how.get(model) or f"no backend serves model {model}") \
+            + f" (loaded: {', '.join(loaded)})"
+
     def _read_slots(self, be, raw=None):
         """Per-slot state, so a 3-slot backend is not a single average. `raw`
         is what /slots answered, for tests."""
@@ -603,7 +649,14 @@ class Pool:
                 raise OSError("no answer from /props")
             be["slots"] = int(props.get("total_slots") or 1)
             be["n_ctx"] = int(props["default_generation_settings"]["n_ctx"])
-            be["model"] = props.get("model_alias") or ""
+            named = props.get("model_alias") or ""
+            # A backend that is coming up, or whose name changed, may
+            # answer to other names than it did.
+            again = be.get("aliases") is None or not be["up"] \
+                or named != be["model"]
+            be["model"] = named
+            if again:
+                self._read_aliases(be)
             self._check_model(be)
             self._read_metrics(be)
             self._read_slots(be)
@@ -1525,10 +1578,20 @@ class Pool:
             unsaved = base is not None and base[1] not in saved
             # Nobody has this opening: one request reads it, the others wait.
             plan = None
+            # The front of the system prompt that sessions share, when this
+            # request's own whole prompt is nobody's opening yet.
+            front = None
             if stored:
                 plan = ("load", stored[1], saved[stored[1]], slot)
             elif unsaved:
-                if base[1] in self.building:
+                front = self._plan_front(messages, system, tools, path, template)
+                if front and front["key"] in saved:
+                    plan = ("load", front["key"], saved[front["key"]], slot)
+                elif front and front["key"] in self.building:
+                    plan = ("wait", front["key"], None, None)
+                elif front and front["chars"]:
+                    plan = ("front", front["key"], None, slot)
+                elif base[1] in self.building:
                     plan = ("wait", base[1], None, None)
                 else:
                     plan = ("read", base[1], None, slot)
@@ -1613,6 +1676,10 @@ class Pool:
                              copied_key=short_key(copied[1]) if copied else None,
                              copied_from=short_key(copied_from) if copied else None,
                              cuts_deep=cuts[-1][0] if cuts else None,
+                             front=short_key(front["key"]) if front else None,
+                             front_chars=(self.starts.get(
+                                 front["key"], (None, front["chars"]))[1]
+                                 if front else None),
                              plan=plan[0] if plan else None)
 
                 if plan is None:
@@ -1621,9 +1688,17 @@ class Pool:
                 # can sit between. A key left behind makes every later
                 # conversation with this system prompt wait build_patience
                 # for nothing.
-                if plan[0] in ("read", "start"):
+                if plan[0] in ("read", "start", "front"):
                     self.building[plan[1]] = time.time()
 
+        if plan[0] == "front":
+            try:
+                return self._read_front(front, messages, tools, be, slot,
+                                        path, alive, template)
+            finally:
+                with self.cv:
+                    self.building.pop(plan[1], None)
+                    self.cv.notify_all()
         if plan[0] == "load":
             return self._load_prefix(plan[1], plan[2], be, plan[3])
         if plan[0] == "wait":
@@ -1643,6 +1718,137 @@ class Pool:
             with self.cv:
                 self.building.pop(plan[1], None)
                 self.cv.notify_all()
+
+    def _plan_front(self, messages, system, tools, path, template):
+        """Find the front of this request's system prompt that other sessions
+        share, and say whether it is saved. Held under the lock. The front
+        ends where the per-session tail starts (a date, a directory), so a
+        session whose tail differs from every earlier one still starts from
+        it. None when the system prompt has no front worth a file.
+
+        Returns {"key", "anchor", "chars", "index", "role", "text"}. `chars`
+        is 0 when the front is saved already, else how much of the text the
+        opening to build holds."""
+        tuning = self.tuning
+        if not tuning.prefix_pin:
+            return None
+        index, text = system_source(messages, system)
+        if len(text) < tuning.system_min_chars:
+            return None
+        before = messages[:index] if index else []
+        anchor = prefix_anchor(tools, before, template, template_route(path))
+        seen = self.sysheads.setdefault(anchor, deque(maxlen=tuning.prefix_seen))
+        self.sysheads.move_to_end(anchor)
+        while len(self.sysheads) > 16:
+            self.sysheads.popitem(last=False)
+        # A marker names the tail outright, so one session is enough. Without
+        # one, the front is what this prompt shares with an earlier one.
+        chars = marker_cut(text, tuning.prefix_markers, tuning.system_min_chars) \
+            if tuning.prefix_markers else None
+        key = None
+        if chars is None:
+            key = self._stored_front(anchor, text)
+            if key is None:
+                chars = shared_front(text, list(seen), tuning.system_min_chars)
+        if text not in seen:
+            seen.append(text)
+        if chars is not None:
+            key = prefix_key(anchor, text[:chars])
+        if key is None:
+            return None
+        role = messages[index].get("role") if index is not None else None
+        return {"key": key, "anchor": anchor, "index": index, "role": role,
+                "chars": 0 if key in self.openings else chars,
+                "text": text}
+
+    def _stored_front(self, anchor, text):
+        """The longest saved front under this anchor that this text starts
+        with. Held under the lock."""
+        best = None
+        for key, (lead, chars) in self.starts.items():
+            if (lead == anchor and key in self.openings and len(text) >= chars
+                    and prefix_key(anchor, text[:chars]) == key
+                    and (best is None or chars > self.starts[best][1])):
+                best = key
+        return best
+
+    def _read_front(self, front, messages, tools, be, slot, path, alive,
+                    template):
+        """Read the front of the system prompt into a slot and keep it as an
+        opening. The request was going to read these tokens anyway, so it
+        pays only the save, and every session after it loads them. True when
+        the slot holds the front."""
+        key, chars = front["key"], front["chars"]
+        text = front["text"][:chars]
+        name = f"base-{key}.park"
+        began = time.time()
+        self.store.link_block(name)
+        try:
+            index = front["index"]
+            block = self._render_block(
+                "", tools, messages[:index] if index else [], be, self.link,
+                path, alive, template, front=(index, text, front["role"]))
+            read = self.link.prefill(be, block, slot, alive,
+                                     self.tuning.read_timeout) or {}
+            answer = self.link.save(be, slot, name) or {}
+        except Exception as err:
+            print(f"[router] system front {key[:8]} failed to save on "
+                  f"{be['name']}: {err}", flush=True)
+            self.store.drop(name)
+            self.events.write("build", key=short_key(key), shelf="base",
+                              kind="front", backend=be["name"], slot=slot,
+                              ok=False, error=str(err)[:120],
+                              secs=round(time.time() - began, 1))
+            return False
+        written = self.store.size(name) or (answer.get("n_written") or 0)
+        if written < self.tuning.park_floor:
+            self.store.drop(name)
+            self.events.write("build", key=short_key(key), shelf="base",
+                              kind="front", backend=be["name"], slot=slot,
+                              ok=False, error="slot changed hands",
+                              secs=round(time.time() - began, 1))
+            return False
+        with self.cv:
+            self.openings[key] = name
+            self.openings.move_to_end(key)
+            self.opening_bytes[key] = written
+            self.starts[key] = (front["anchor"], chars)
+            self.note_file("kept opening", key, be, slot, written)
+            dropped = self._stale_fronts(front["anchor"], key)
+            dropped += trim_openings(self.openings, self.opening_bytes,
+                                     keep=set(self.building) | {key},
+                                     budget=self.tuning.block_budget)
+            for gone in dropped:
+                self.starts.pop(opening_key(gone), None)
+        self.store.settle(name)
+        for extra in dropped:
+            self.store.drop(extra)
+        self.save_openings()
+        timing = read.get("timings") or {}
+        self.events.write("build", key=short_key(key), shelf="base",
+                          kind="front", backend=be["name"], slot=slot, ok=True,
+                          secs=round(time.time() - began, 1), bytes=written,
+                          chars=chars, prompt_n=timing.get("prompt_n"),
+                          cache_n=timing.get("cache_n"))
+        print(f"[router] read and kept system front {key[:8]} on "
+              f"{be['name']} slot {slot}: {chars} characters", flush=True)
+        return True
+
+    def _stale_fronts(self, anchor, keep):
+        """Take the oldest fronts under this anchor out of the maps, past
+        Tuning.prefix_keep, and return their file names. A system prompt that
+        was edited leaves its old front behind: nothing matches it again, and
+        it would sit on the disk until the block budget pushed it out. Held
+        under the lock; the caller deletes the files."""
+        mine = [k for k in self.openings
+                if k != keep and k in self.starts
+                and self.starts[k][0] == anchor]
+        spare = max(0, self.tuning.prefix_keep - 1)
+        gone = []
+        for key in mine[:max(0, len(mine) - spare)]:    # least recently used first
+            gone.append(self.openings.pop(key))
+            self.opening_bytes.pop(key, None)
+        return gone
 
     def _stored_start(self, anchor, head):
         """The deepest saved opening that runs under this lead into a message
@@ -2568,7 +2774,7 @@ class Pool:
 
     @staticmethod
     def _render_block(system, tools, head, be, link, path, alive,
-                      template=None, start=None):
+                      template=None, start=None, front=None):
         """One opening, as the backend's own template renders it: what two
         renderings that differ only after the opening share. /apply-template
         refuses anthropic tool_use and tool_result blocks, so an opening from
@@ -2591,6 +2797,22 @@ class Pool:
                 extra["system"] = system
             else:
                 opening = [{"role": "system", "content": system}] + opening
+        if front is not None:
+            # Into the system prompt: its text ends with a mark, and the
+            # rendering is cut at the mark. `system` is the front itself
+            # when the request keeps it in its own field (index None).
+            index, text, role = front
+            mark = "\u2063\u2063mark\u2063\u2063"
+            if index is not None:
+                opening = opening + [{"role": role or "system",
+                                      "content": text + mark}]
+            elif route.startswith("/v1/messages"):
+                extra["system"] = text + mark
+            else:
+                opening = [{"role": "system", "content": text + mark}] + opening
+            said = link.render(be, route, dict(extra, messages=opening + [
+                {"role": "user", "content": "x"}]), alive)
+            return said["prompt"].split(mark)[0]
         if start is not None:
             # Into a user message: rendered with a mark after the shared
             # start, and cut at the mark.

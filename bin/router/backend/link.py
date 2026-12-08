@@ -39,6 +39,10 @@ class Link:
     def props(self, be, timeout=None):
         return self._get(be["url"] + "/props", timeout)
 
+    def models(self, be, timeout=None):
+        """/v1/models: the backend's id and its --alias list."""
+        return self._get(be["url"] + "/v1/models", timeout)
+
     def slots(self, be, timeout=None):
         return self._get(be["url"] + "/slots", timeout)
 
