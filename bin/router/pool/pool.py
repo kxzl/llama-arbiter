@@ -145,6 +145,9 @@ class Pool:
         self.rates_since = None
         # Openings being read now. A session that needs one waits for it.
         self.building = {}
+        # Openings being loaded into a slot now (key -> requests). A stale-front sweep
+        # that ran meanwhile would delete the file under the load.
+        self.loading = {}
         # Deep opening key -> (base key, characters of the message it holds).
         self.starts = {}
         # Base key -> the last few messages that came after it.
@@ -1690,6 +1693,8 @@ class Pool:
                 # for nothing.
                 if plan[0] in ("read", "start", "front"):
                     self.building[plan[1]] = time.time()
+                elif plan[0] == "load":
+                    self.loading[plan[1]] = self.loading.get(plan[1], 0) + 1
 
         if plan[0] == "front":
             try:
@@ -1700,7 +1705,15 @@ class Pool:
                     self.building.pop(plan[1], None)
                     self.cv.notify_all()
         if plan[0] == "load":
-            return self._load_prefix(plan[1], plan[2], be, plan[3])
+            try:
+                return self._load_prefix(plan[1], plan[2], be, plan[3])
+            finally:
+                with self.cv:
+                    left = self.loading.get(plan[1], 1) - 1
+                    if left > 0:
+                        self.loading[plan[1]] = left
+                    else:
+                        self.loading.pop(plan[1], None)
         if plan[0] == "wait":
             return self._wait_for_opening(plan[1], be, slot, alive)
         if plan[0] == "start":
@@ -1814,9 +1827,10 @@ class Pool:
             self.opening_bytes[key] = written
             self.starts[key] = (front["anchor"], chars)
             self.note_file("kept opening", key, be, slot, written)
-            dropped = self._stale_fronts(front["anchor"], key)
+            dropped = self._stale_fronts(front["anchor"],
+                                         {key} | set(self.building) | set(self.loading))
             dropped += trim_openings(self.openings, self.opening_bytes,
-                                     keep=set(self.building) | {key},
+                                     keep=set(self.building) | set(self.loading) | {key},
                                      budget=self.tuning.block_budget)
             for gone in dropped:
                 self.starts.pop(opening_key(gone), None)
@@ -1835,13 +1849,15 @@ class Pool:
         return True
 
     def _stale_fronts(self, anchor, keep):
-        """Take the oldest fronts under this anchor out of the maps, past
+        """`keep` is a set of keys: the new front, the ones being built and the ones
+        being loaded into a slot right now (their files must stay).
+        Take the oldest fronts under this anchor out of the maps, past
         Tuning.prefix_keep, and return their file names. A system prompt that
         was edited leaves its old front behind: nothing matches it again, and
         it would sit on the disk until the block budget pushed it out. Held
         under the lock; the caller deletes the files."""
         mine = [k for k in self.openings
-                if k != keep and k in self.starts
+                if k not in keep and k in self.starts
                 and self.starts[k][0] == anchor]
         spare = max(0, self.tuning.prefix_keep - 1)
         gone = []
@@ -1898,7 +1914,7 @@ class Pool:
             self.starts[key] = (anchor, len(text))
             self.note_file("kept opening", key, be, slot, written)
             dropped = trim_openings(self.openings, self.opening_bytes,
-                                    keep=set(self.building),
+                                    keep=set(self.building) | set(self.loading),
                                     budget=self.tuning.block_budget)
             for gone in dropped:
                 self.starts.pop(opening_key(gone), None)
@@ -2755,7 +2771,7 @@ class Pool:
             self.note_file("kept opening", key, be, slot, written)
             # `building` has no file to count yet.
             dropped = trim_openings(self.openings, self.opening_bytes,
-                                    keep=set(self.building),
+                                    keep=set(self.building) | set(self.loading),
                                     budget=self.tuning.block_budget)
         self.store.settle(name)
         for extra in dropped:

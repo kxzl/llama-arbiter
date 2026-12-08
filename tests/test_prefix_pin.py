@@ -13,6 +13,7 @@ the router's read pass.
 import json
 import sys
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from dataclasses import replace
@@ -207,6 +208,28 @@ class AStaleFrontIsDropped(PrefixPin):
             self.assertNotIn(gone, left)
             self.assertFalse((e2e.SANDBOX.store.slots / gone).exists(), gone)
 
+    def test_s11_a_front_that_is_being_loaded_is_not_swept_away(self):
+        """Request A plans `load K1`; request B finishes a newer front under the same
+        anchor. The sweep must leave K1's file for A's restore (review S11)."""
+        self.pool_.tuning = replace(self.pool_.tuning, prefix_keep=2)
+        for n in range(2):
+            edited = FRONT[:30000] + f"Edit {n}.\n" + FRONT[30000:]
+            self.session(f"y{n}a", system_of("/work/a", front=edited))
+            self.session(f"y{n}b", system_of("/work/b", front=edited))
+        self.assertEqual(self.pool_.loading, {})          # every load has ended and said so
+        pool = self.pool_
+        keys = [k for k in pool.openings if k in pool.starts]
+        self.assertGreaterEqual(len(keys), 2)
+        oldest, newest = keys[0], keys[-1]
+        anchor = pool.starts[oldest][0]
+        pool.tuning = replace(pool.tuning, prefix_keep=1)
+        with pool.cv:
+            self.assertEqual(pool._stale_fronts(anchor, {newest, oldest}), [])
+            self.assertIn(oldest, pool.openings)
+            dropped = pool._stale_fronts(anchor, {newest})
+        self.assertIn(oldest, [k for k in keys if k not in pool.openings])
+        self.assertEqual(len(dropped), len(keys) - 1)
+
     def test_a_front_survives_a_restart_and_a_missing_file_does_not(self):
         self.pool_.save_openings()
         again = self.pool([self.stub("cpu2", 2, slots=2)])
@@ -369,6 +392,12 @@ class TheBodyHelpers(unittest.TestCase):
     def test_a_body_without_a_role_name_is_not_parsed(self):
         body = json.dumps({"model": "gpt", "messages": []}).encode()
         self.assertIsNone(router.asked_model(body, ("heavy",)))
+
+    def test_a_body_that_only_holds_encoder_or_decoder_is_not_parsed(self):
+        body = json.dumps({"model": "gpt", "messages": [{"role": "user", "content": "the encoder and the decoder"}]}).encode()
+        self.assertIsNone(router.asked_model(body, ("coder",)))
+        with unittest.mock.patch("json.loads", side_effect=AssertionError("parsed")):
+            self.assertIsNone(router.asked_model(body, ("coder",)))
 
     def test_the_model_field_decides_not_a_mention_in_the_text(self):
         body = json.dumps({"model": "qwen",

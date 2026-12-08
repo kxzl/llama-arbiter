@@ -513,7 +513,8 @@ def asked_model(body, names):
     never parsed."""
     if not names or not isinstance(body, (bytes, bytearray)):
         return None
-    if not any(name.encode() in body for name in names):
+    # Quoted: a bare name matches "encoder" and "decoder", and every big body would be parsed.
+    if not any(b'"' + name.encode() + b'"' in body for name in names):
         return None
     try:
         fields = json.loads(body)
