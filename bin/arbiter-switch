@@ -13,11 +13,18 @@ another), write profile.active, start the unit, check it, and undo all of it
 if the check fails. bin/common.sh reads profile.active, so config.local.sh is
 never edited. See .claude/plan/switch-design.md for the reasons.
 
-It refuses while llm-night.service runs, while llm-guard is down or has
-tripped, and while the router is busy. It holds the owner's local-model lock
-(~/.cache/oc-local.lock) for the whole switch, so OpenCode jobs queue behind
-it and the cluster agent declines. A marker in the watchdog's state directory
-keeps the watchdog from restarting the unit under a switch.
+It refuses while the night rig runs (any night unit not inactive, or its
+prod-stopped marker), within a window before the night timer fires (a model
+load must not still be running at 00:00), while llm-guard is down or has
+tripped, while the unit is in a transitional state, and while the router is
+busy. The rollback checks the rig again before it starts the old model. The
+night runner takes the same lock (WATCHDOG_DIR/switch.lock) and waits while a
+switch holds it, so the two never load a model at once.
+It holds the owner's local-model lock (~/.cache/oc-local.lock) for the whole
+switch, so OpenCode jobs queue behind it and the cluster agent declines. A
+marker in the watchdog's state directory keeps the watchdog from restarting
+the unit under a switch. SIGTERM and Ctrl-C after the unit was touched roll
+the switch back.
 
 Exit: 0 done (or dry run), 1 refused or usage, 3 failed and rolled back,
 4 failed and the rollback failed too.
@@ -29,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -47,11 +55,18 @@ LOCAL_LOCK = Path(os.environ.get("ARBITER_LOCAL_LOCK", HOME / ".cache/oc-local.l
 BACKUPS = Path(os.environ.get("ARBITER_BACKUP_DIR", ROOT / "run/switch-backups"))
 LEGACY = os.environ.get("ARBITER_LEGACY_PROFILE", "qwen4")   # what config.local.sh alone runs
 HEAVY = os.environ.get("ARBITER_HEAVY_PROFILE", "ornith-122b")
+SWITCH_LOCK = WATCHDOG_DIR / "switch.lock"    # one switch at a time; the night runner takes it too
+NIGHT_TIMER = os.environ.get("ARBITER_NIGHT_TIMER", "llm-night.timer")
+NIGHT_MARK = Path(os.environ.get("ARBITER_NIGHT_MARK", HOME / ".cache/llm-bench/night/state/prod-stopped"))
 SYSTEMCTL = os.environ.get("ARBITER_SYSTEMCTL", "systemctl")
 START_TIMEOUT = int(os.environ.get("ARBITER_START_TIMEOUT", "2700"))
 STOP_TIMEOUT = int(os.environ.get("ARBITER_STOP_TIMEOUT", "240"))
 HEALTH_WAIT = int(os.environ.get("ARBITER_HEALTH_WAIT", "120"))
 CHAT_TIMEOUT = int(os.environ.get("ARBITER_CHAT_TIMEOUT", "300"))
+# A switch that would still be loading when the night timer fires is refused: the rig would stop
+# prod under it and the rollback would load a model beside the rig's. Default: a start plus a check.
+NIGHT_WINDOW = int(os.environ.get("ARBITER_NIGHT_WINDOW", START_TIMEOUT + HEALTH_WAIT + 300))
+ASIDE_MAX_GB = float(os.environ.get("ARBITER_ASIDE_MAX_GB", "150"))   # all slots.<tag>/blocks.<tag> together
 PROFILES = Path(os.environ.get("ARBITER_PROFILES_DIR", ROOT / "profiles"))
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -69,12 +84,47 @@ class Refused(Exception):
     pass
 
 
+class Interrupted(Exception):
+    """SIGTERM, SIGINT or SIGHUP, turned into an exception so the switch can roll back."""
+
+
+def _on_signal(signum, frame):
+    raise Interrupted(signal.Signals(signum).name)
+
+
+def catch_signals():
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, _on_signal)
+
+
+def ignore_signals():
+    """A rollback must finish: a second signal during it changes nothing."""
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
+
+
 # ---- reading the configuration (bash is the only thing that can) -------------------------------
+
+def profile_var_names():
+    """PROFILE_VARS of bin/profile.sh: what a profile owns. An exported CTX or N_CPU_MOE in the
+    operator's shell is not what the unit runs, so it is dropped before the dry run reads them."""
+    try:
+        text = (ROOT / "bin/profile.sh").read_text()
+        body = re.search(r"PROFILE_VARS=\(([^)]*)\)", text).group(1)
+        return set(re.sub(r"#.*", "", body).split())
+    except (OSError, AttributeError):
+        return set()
+
+
+def clean_env():
+    drop = profile_var_names() | {"ARBITER_PROFILE"}
+    return {k: v for k, v in os.environ.items() if k not in drop}
+
 
 def bash(script, *args, profile=None, extra_env=None):
     """Run a bash snippet that has sourced bin/common.sh. profile None: the way a start would
     resolve it now (profile.active, then config.local.sh); a name: that profile."""
-    env = {k: v for k, v in os.environ.items() if k != "ARBITER_PROFILE"}
+    env = clean_env()
     env["ROOT"] = str(ROOT)
     if profile:
         env["ARBITER_PROFILE"] = profile
@@ -88,7 +138,7 @@ def bash(script, *args, profile=None, extra_env=None):
 
 def read_info(profile=None):
     out = bash('for n in RUN BLOCK_DIR ROUTER_PORT ALIAS PROFILE_DESC PROFILE_READY ARBITER_PROFILE CTX '
-               'KV_K KV_V N_CPU_MOE; do printf "%s=%s\\n" "$n" "${!n-}"; done\n'
+               'KV_K KV_V N_CPU_MOE PARK_BUDGET_GB BLOCK_BUDGET_GB; do printf "%s=%s\\n" "$n" "${!n-}"; done\n'
                'backend_rows | while read -r name port script rest; do printf "ROW=%s|%s|%s|%s\\n" "$name" "$port" "$script" "$rest"; done',
                profile=profile)
     info = {"rows": []}
@@ -112,7 +162,7 @@ def command_lines(profile=None):
     info = read_info(profile)
     cmds = []
     for name, port, script, rest in info["rows"]:
-        env = {k: v for k, v in os.environ.items() if k != "ARBITER_PROFILE"}
+        env = clean_env()
         env.update(ROOT=str(ROOT), LAUNCH_PRINT="1", PORT=port)
         if profile:
             env["ARBITER_PROFILE"] = profile
@@ -186,6 +236,24 @@ def router_busy(info):
     return sum(int(b.get("busy") or 0) for b in data.get("backends", []))
 
 
+def served_names(backend):
+    """Every name the backend answers to. llama-server keeps its aliases in a sorted set and
+    reports the alphabetically first as the model id, so the check is membership, not order."""
+    try:
+        _, models = http(backend + "/v1/models", timeout=10)
+        names = set()
+        for entry in (models or {}).get("data", []):
+            names.add(entry.get("id") or "")
+            names.update(entry.get("aliases") or [])
+        names.discard("")
+        if names:
+            return names
+    except Exception:
+        pass
+    _, props = http(backend + "/props", timeout=10)
+    return {props.get("model_alias") or ""}
+
+
 def health_check(info, expected_aliases, deadline):
     """Router and backend answer, the backend serves the expected alias, a chat completion
     works. Returns (ok, why)."""
@@ -195,10 +263,9 @@ def health_check(info, expected_aliases, deadline):
         try:
             http(router + "/router/json", timeout=5)
             http(backend + "/health", timeout=5)
-            _, props = http(backend + "/props", timeout=10)
-            alias = props.get("model_alias") or ""
-            if expected_aliases and alias != expected_aliases[0]:
-                why = f"backend serves '{alias}', expected '{expected_aliases[0]}'"
+            names = served_names(backend)
+            if expected_aliases and expected_aliases[0] not in names:
+                why = f"backend serves {sorted(names)}, expected '{expected_aliases[0]}'"
             else:
                 break
         except Exception as err:
@@ -229,12 +296,34 @@ def active_profile():
     return f.read_text().split("\n")[0].strip() if f.exists() else ""
 
 
-def swap_dirs(info, from_tag, to_tag, done):
-    """Set the saved caches of from_tag aside and bring those of to_tag back. Symmetric: the
-    rollback calls it with the tags the other way round. A tag that never had a directory gets
-    a fresh one from the router."""
+def cache_owner(info):
+    f = info["run"] / "cache.owner"
+    return f.read_text().split("\n")[0].strip() if f.exists() else ""
+
+
+def set_cache_owner(info, tag, model=""):
+    """Record whose caches slots/ and blocks/ hold. A state file of one model loaded into another
+    can pass llama.cpp's shape check, so swap_dirs refuses to move a directory it cannot account for."""
+    write_atomic(info["run"] / "cache.owner", f"{tag}\n{model}\n")
+
+
+def swap_dirs(info, from_tag, to_tag, done, record=None):
+    """Set the saved caches of from_tag aside and bring those of to_tag back. A tag that never had
+    a directory gets a fresh one from the router. Every rename is appended to done as (src, dst)
+    the moment it happens, and record() is called, so the manifest holds what really moved."""
     if from_tag == to_tag:
         return
+    owner = cache_owner(info)
+    if owner and owner != from_tag:
+        raise RuntimeError(f"the saved caches belong to '{owner}', not '{from_tag}' ({info['run'] / 'cache.owner'}): "
+                           "not moving a directory that may hold another model's state")
+
+    def move(src, dst):
+        os.rename(src, dst)
+        done.append((str(src), str(dst)))
+        if record:
+            record()
+
     for d in (info["run"] / "slots", info["blocks"]):
         aside, back = d.with_name(f"{d.name}.{from_tag}"), d.with_name(f"{d.name}.{to_tag}")
         if d.exists():
@@ -242,15 +331,93 @@ def swap_dirs(info, from_tag, to_tag, done):
                 raise RuntimeError(f"{aside} exists and is not empty")
             if aside.exists():
                 aside.rmdir()
-            os.rename(d, aside)
-            done.append(f"{d} -> {aside}")
+            move(d, aside)
         if back.exists():
-            os.rename(back, d)
-            done.append(f"{back} -> {d}")
+            move(back, d)
+
+
+def undo_moves(moved, new_tag):
+    """Undo exactly what the forward switch moved, newest first. A directory the start created in
+    the way (the router makes a fresh slots/) is set aside as <name>.<new_tag>, or removed if empty."""
+    for src, dst in reversed(moved):
+        src, dst = Path(src), Path(dst)
+        if not dst.exists():
+            continue
+        if src.exists():
+            if src.is_dir() and not any(src.iterdir()):
+                src.rmdir()
+            else:
+                aside = src.with_name(f"{src.name}.{new_tag}")
+                if aside.exists() and any(aside.iterdir()):
+                    raise RuntimeError(f"{src} is in the way and {aside} is not empty")
+                if aside.exists():
+                    aside.rmdir()
+                os.rename(src, aside)
+        os.rename(dst, src)
+
+
+def write_manifest(backup, manifest):
+    write_atomic(backup / "manifest.json", json.dumps(manifest, indent=1))
+
+
+def dir_gb(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total / 1024 ** 3
 
 
 def role(aliases):
     return "heavy" if "heavy" in aliases else "normal"
+
+
+# ---- the night rig (B1) ------------------------------------------------------------------------
+
+def next_night_start():
+    """Epoch seconds when the night timer fires next, or None."""
+    out = systemctl("show", "-p", "NextElapseUSecRealtime", NIGHT_TIMER).stdout
+    m = re.search(r"@(\d+)", out)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)", out)
+    if m:
+        return time.mktime(time.strptime(f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M:%S"))
+    return None
+
+
+def night_blockers(window):
+    """Why the GPU belongs to the night rig now (or soon, with window=True). The rig stops prod and
+    loads its own models: a switch or a rollback must not load one beside it."""
+    why = []
+    for unit in NIGHT_UNITS:
+        state = unit_state(unit)
+        if state not in ("inactive", "failed"):
+            why.append(f"{unit} is running ({state}): the night rig owns the GPU")
+    if NIGHT_MARK.exists():
+        why.append(f"{NIGHT_MARK} exists: the night rig has stopped prod and has not restored it yet")
+    if window:
+        nxt = next_night_start()
+        if nxt is not None and 0 <= nxt - time.time() < NIGHT_WINDOW:
+            when = time.strftime("%H:%M", time.localtime(nxt))
+            why.append(f"{NIGHT_TIMER} fires at {when}, in {int((nxt - time.time()) / 60)} min: a model load "
+                       f"can take {NIGHT_WINDOW // 60} min, and the rig would stop prod under it. Switch after the night run")
+    return why
+
+
+def take_switch_lock():
+    """One switch at a time, and none while the night runner holds this lock (it does for a whole run)."""
+    WATCHDOG_DIR.mkdir(parents=True, exist_ok=True)
+    f = open(SWITCH_LOCK, "a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        raise Refused(f"another switch, a rollback or the night runner holds {SWITCH_LOCK}")
+    return f
 
 
 # ---- preflight ---------------------------------------------------------------------------------
@@ -267,9 +434,28 @@ def preflight(target, info_new, cmds_new, wait_idle):
         for f in model_files(tokens):
             if not os.path.isfile(f):
                 problems.append(f"backend {name}: missing file {f}")
-    for unit in NIGHT_UNITS:
-        if unit_state(unit) in ("active", "activating", "reloading"):
-            problems.append(f"{unit} is running: the night rig owns the GPU")
+    problems += night_blockers(window=True)
+    state = unit_state(UNIT)
+    if state not in ("active", "inactive", "failed"):
+        problems.append(f"{UNIT} is {state}: wait until it is active or stopped (a start or stop is under way)")
+    wd = systemctl("show", "-p", "WorkingDirectory", "--value", UNIT).stdout.strip()
+    if wd and wd != "[not set]" and Path(wd).resolve() != ROOT.resolve():
+        problems.append(f"this script runs from {ROOT} but {UNIT} runs from {wd}: switching here would not change what the unit starts")
+    park, block = info_new.get("PARK_BUDGET_GB") or "256", info_new.get("BLOCK_BUDGET_GB") or "64"
+    try:
+        need = float(os.environ.get("ARBITER_MIN_FREE_GB") or float(park) + float(block))
+        run = info_new["run"] if info_new["run"].exists() else info_new["run"].parent
+        free = shutil.disk_usage(run).free / 1024 ** 3
+        if free < need:
+            problems.append(f"{run} has {free:.0f} GB free, the new profile's cache budgets need up to {need:.0f} GB "
+                            f"(PARK_BUDGET_GB {park} + BLOCK_BUDGET_GB {block}): a full disk loses the live caches at the next stop")
+        asides = set(info_new["run"].glob("slots.*")) | set(info_new["blocks"].parent.glob(info_new["blocks"].name + ".*"))
+        aside = sum(dir_gb(d) for d in asides if d.is_dir())
+        if aside > ASIDE_MAX_GB:
+            problems.append(f"the caches set aside under {info_new['run']} take {aside:.0f} GB (cap {ASIDE_MAX_GB:.0f}): "
+                            "delete the ones of models you no longer use (slots.<tag>, blocks.<tag>) first")
+    except (ValueError, OSError):
+        pass
     if unit_state(GUARD_UNIT) != "active":
         problems.append(f"{GUARD_UNIT} is not active: a model switch runs only under the guard")
     if GUARD_FILE.exists():
@@ -286,6 +472,47 @@ def wait_for_idle(info, seconds):
         if time.time() > end:
             raise Refused(f"the router is still busy after {seconds}s")
         time.sleep(min(10, max(0.1, seconds / 20)))
+
+
+def running_servers():
+    """argv of each llama-server the unit runs now, or None when that cannot be read. The test hook
+    ARBITER_RUNNING_JSON names a file holding a list of argv lists."""
+    hook = os.environ.get("ARBITER_RUNNING_JSON")
+    if hook:
+        return json.loads(Path(hook).read_text())
+    cg = systemctl("show", "-p", "ControlGroup", "--value", UNIT).stdout.strip()
+    if not cg or unit_state(UNIT) != "active":
+        return None
+    found = []
+    try:
+        for pid in (Path("/sys/fs/cgroup") / cg.lstrip("/") / "cgroup.procs").read_text().split():
+            argv = (Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0"))[:-1]
+            argv = [a.decode(errors="replace") for a in argv]
+            if argv and Path(argv[0]).name == "llama-server":
+                found.append(argv)
+    except OSError:
+        return None
+    return found or None
+
+
+def runs_other_than(cmds_new):
+    """True when what runs now lacks a flag of the target's command line. Files can have changed
+    since the last start (config.local.sh, profile.active), so a file diff alone can call it
+    'identical, no restart' while prod runs something else. A flag the start adds (port, host) is
+    not in the printed line, so the test is: every printed flag is in the running one."""
+    running = running_servers()
+    if not running:
+        return False
+    for _, tokens in cmds_new:
+        want = grouped(tokens[1:])
+        port = tokens[tokens.index("--port") + 1] if "--port" in tokens else None
+        pool = [argv for argv in running if port is None or (port in argv)] or (running if len(running) == 1 else [])
+        if not pool:
+            return False
+        have = set(grouped(pool[0][1:]))
+        if any(line not in have for line in want):
+            return True
+    return False
 
 
 # ---- the plan and the diff ---------------------------------------------------------------------
@@ -339,17 +566,26 @@ def restore_state(backup, manifest):
 
 def rollback(backup, manifest, info, reason, start_old=True):
     """Undo a switch from its manifest. Returns True when the old profile serves again."""
+    ignore_signals()
     say("")
     say(f"ROLLBACK: {reason}")
     old_tag, new_tag = manifest["old_tag"], manifest["new_tag"]
     try:
-        if unit_state(UNIT) != "inactive":
+        if unit_state(UNIT) not in ("inactive", "failed"):
             systemctl("stop", UNIT, timeout=STOP_TIMEOUT)
         # A start that failed halfway leaves the new model's processes in no unit's care.
         subprocess.run(["bash", str(ROOT / "stop-all.sh")], env={**os.environ, "ROOT": str(ROOT)},
                        capture_output=True, timeout=STOP_TIMEOUT)
-        swap_dirs(info, new_tag, old_tag, [])
+        if "moved" in manifest:
+            undo_moves(manifest["moved"], new_tag)       # exactly what the forward switch moved
+        else:
+            swap_dirs(info, new_tag, old_tag, [])         # a manifest from before 'moved' existed
         restore_state(backup, manifest)
+        owner = manifest.get("old_owner")
+        if owner:
+            set_cache_owner(info, owner)
+        elif "old_owner" in manifest and (info["run"] / "cache.owner").exists():
+            (info["run"] / "cache.owner").unlink()
     except Exception as err:
         say(f"ROLLBACK FAILED while restoring files: {err}")
         say(f"restore by hand from {backup} ({backup}/manifest.json lists what moved)")
@@ -361,7 +597,18 @@ def rollback(backup, manifest, info, reason, start_old=True):
     if not manifest["was_active"] or not start_old:
         say("files restored; the unit was not running before, so it is not started")
         return True
-    done = systemctl("start", UNIT, timeout=START_TIMEOUT)
+    busy = night_blockers(window=False)
+    if busy:
+        say("the night rig is active, so the old model is NOT started here (two model loads on one GPU froze the desktop twice):")
+        for line in busy:
+            say(f"  - {line}")
+        say(f"The files are back as before. Start it when the rig is done: systemctl --user start {UNIT}")
+        return False
+    try:
+        done = systemctl("start", UNIT, timeout=START_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        say(f"ROLLBACK FAILED: start of {UNIT} did not finish in {START_TIMEOUT}s")
+        return False
     if done.returncode != 0:
         say(f"ROLLBACK FAILED: start of {UNIT} failed: {done.stderr.strip()}")
         return False
@@ -375,13 +622,21 @@ def rollback(backup, manifest, info, reason, start_old=True):
 
 
 def do_apply(target, args):
+    lock = take_switch_lock()          # before any state is read: a second switch refuses here
+    try:
+        return apply_switch(target, args)
+    finally:
+        lock.close()
+
+
+def apply_switch(target, args):
     current = active_profile()
     info_old = read_info(None)
     info_new = read_info(target)
     _, cmds_old = command_lines(None)
     _, cmds_new = command_lines(target)
     identical = [grouped(o) == grouped(n) for (_, o), (_, n) in zip(cmds_old, cmds_new)]
-    restart = not all(identical) or len(cmds_old) != len(cmds_new)
+    restart = not all(identical) or len(cmds_old) != len(cmds_new) or runs_other_than(cmds_new)
     if current == target and not args.force:
         say(f"'{target}' is already the active profile. Nothing to do (--force restarts it).")
         return 0
@@ -393,74 +648,95 @@ def do_apply(target, args):
         return 1
 
     old_tag = current or LEGACY
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = BACKUPS / f"{stamp}-{old_tag}-to-{target}"
-    backup.mkdir(parents=True)
     global LOG
-    LOG = open(backup / "switch.log", "a")
-    was_active = unit_state(UNIT) == "active"
-    manifest = {"time": stamp, "old": current, "old_tag": old_tag, "new": target, "new_tag": target,
-                "had_profile_active": (ROOT / "profile.active").exists(), "was_active": was_active,
-                "restart": restart or args.force, "old_aliases": info_old["aliases"], "new_aliases": info_new["aliases"]}
-    if manifest["had_profile_active"]:
-        shutil.copyfile(ROOT / "profile.active", backup / "profile.active")
-    for name in {current, target} - {""}:
-        src = PROFILES / f"{name}.sh"
-        if src.exists():
-            shutil.copyfile(src, backup / f"profile-{name}.sh")
-    (backup / "manifest.json").write_text(json.dumps(manifest, indent=1))
-    rollback_cmd = f"{ROOT / 'bin/arbiter-switch'} --rollback {backup}"
-    say(f"backup: {backup}")
-    say(f"rollback command: {rollback_cmd}")
-
-    BACKUPS.mkdir(parents=True, exist_ok=True)
-    lock = open(LOCAL_LOCK, "a") if LOCAL_LOCK.parent.exists() else None
+    catch_signals()
+    # The owner's local-model lock first, then the idle wait; the backup comes after both, so a
+    # refused attempt leaves nothing that --status would show as the last switch.
+    LOCAL_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(LOCAL_LOCK, "a")
     mark = WATCHDOG_DIR / "SWITCHING"
+    backup = manifest = info_cur = None
+    touched = False                    # the unit has been asked to stop: from here a failure rolls back
     try:
-        if lock:
-            say(f"taking the local-model lock {LOCAL_LOCK} (waits for a running OpenCode job)...")
-            end = time.time() + max(args.wait_idle, 1)
-            while True:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.time() > end:
-                        say("the local-model lock is held by a running job; try again later or use --wait-idle")
-                        return 1
-                    time.sleep(0.2)
+        say(f"taking the local-model lock {LOCAL_LOCK} (waits for a running OpenCode job)...")
+        end = time.time() + max(args.wait_idle, 1)
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() > end:
+                    say("the local-model lock is held by a running job; try again later or use --wait-idle")
+                    return 1
+                time.sleep(0.2)
         if args.wait_idle:
             wait_for_idle(info_old, args.wait_idle)
+
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        backup = BACKUPS / f"{stamp}-{old_tag}-to-{target}"
+        backup.mkdir(parents=True)
+        LOG = open(backup / "switch.log", "a")
+        was_active = unit_state(UNIT) == "active"
+        manifest = {"time": stamp, "old": current, "old_tag": old_tag, "new": target, "new_tag": target,
+                    "had_profile_active": (ROOT / "profile.active").exists(), "was_active": was_active,
+                    "restart": restart or args.force, "old_aliases": info_old["aliases"], "new_aliases": info_new["aliases"],
+                    "old_owner": cache_owner(info_old), "moved": []}
+        if manifest["had_profile_active"]:
+            shutil.copyfile(ROOT / "profile.active", backup / "profile.active")
+        for name in {current, target} - {""}:
+            src = PROFILES / f"{name}.sh"
+            if src.exists():
+                shutil.copyfile(src, backup / f"profile-{name}.sh")
+        write_manifest(backup, manifest)
+        rollback_cmd = f"{ROOT / 'bin/arbiter-switch'} --rollback {backup}"
+        say(f"backup: {backup}")
+        say(f"rollback command: {rollback_cmd}")
+
+        def record():
+            write_manifest(backup, manifest)
+
+        model = (model_files(cmds_new[0][1]) or [""])[0]
         WATCHDOG_DIR.mkdir(parents=True, exist_ok=True)
         mark.write_text(f"{os.getpid()} {int(time.time())} {old_tag}->{target}\n")
 
         if not (restart or args.force):
             write_atomic(ROOT / "profile.active", target + "\n")
+            set_cache_owner(info_new, target, model)
             say(f"wrote profile.active = {target}; no restart (the command lines are identical)")
             if not args.no_normal and role(info_new["aliases"]) == "normal":
                 write_atomic(ROOT / "profile.normal", target + "\n")
             say(f"to undo: {rollback_cmd}")
             return 0
         if not was_active:
-            moved = []
-            swap_dirs(info_new, old_tag, target, moved)
-            write_atomic(ROOT / "profile.active", target + "\n")
+            try:
+                swap_dirs(info_new, old_tag, target, manifest["moved"], record)
+                write_atomic(ROOT / "profile.active", target + "\n")
+                set_cache_owner(info_new, target, model)
+            except Exception as err:
+                return fail(backup, manifest, info_new, f"could not set the files: {err}")
             say(f"{UNIT} is not running: wrote profile.active = {target} and moved the saved caches, did not start it")
             say(f"to undo: {rollback_cmd}")
             return 0
 
         say(f"stopping {UNIT} (it parks the live caches)...")
-        done = systemctl("stop", UNIT, timeout=STOP_TIMEOUT)
+        touched = True
+        try:
+            done = systemctl("stop", UNIT, timeout=STOP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return fail(backup, manifest, info_old, f"stop of {UNIT} did not finish in {STOP_TIMEOUT}s")
         if done.returncode != 0 or unit_state(UNIT) not in ("inactive", "failed"):
             return fail(backup, manifest, info_old, f"could not stop {UNIT}: {done.stderr.strip()}")
-        moved = []
         try:
-            swap_dirs(info_new, old_tag, target, moved)
+            swap_dirs(info_new, old_tag, target, manifest["moved"], record)
             write_atomic(ROOT / "profile.active", target + "\n")
+            set_cache_owner(info_new, target, model)
         except Exception as err:
             return fail(backup, manifest, info_new, f"could not set the files: {err}")
-        for line in moved:
-            say(f"  moved {line}")
+        for src, dst in manifest["moved"]:
+            say(f"  moved {src} -> {dst}")
+        busy = night_blockers(window=False)
+        if busy:
+            return fail(backup, manifest, info_new, "the night rig became active during the switch: " + "; ".join(busy))
         say(f"starting {UNIT} with '{target}' (the model loads; this takes minutes)...")
         try:
             done = systemctl("start", UNIT, timeout=START_TIMEOUT)
@@ -479,10 +755,14 @@ def do_apply(target, args):
         say(f"DONE: '{target}' serves (alias '{info_new['aliases'][0]}', ctx {info_new.get('CTX')}).")
         say(f"to undo: {rollback_cmd}")
         return 0
+    except Interrupted as sig:
+        if touched and backup is not None:
+            return fail(backup, manifest, info_new, f"interrupted by {sig}")
+        say(f"interrupted by {sig} before the unit was touched: nothing to undo")
+        return 1
     finally:
         mark.unlink(missing_ok=True)
-        if lock:
-            lock.close()
+        lock.close()
 
 
 def fail(backup, manifest, info, reason):
@@ -491,27 +771,40 @@ def fail(backup, manifest, info, reason):
     return 3 if ok else 4
 
 
-def do_rollback(backup):
+def do_rollback(backup, force=False):
     global LOG
     backup = Path(backup)
     manifest_file = backup / "manifest.json"
     if not manifest_file.exists():
         say(f"no manifest.json in {backup}")
         return 1
-    LOG = open(backup / "switch.log", "a")
-    manifest = json.loads(manifest_file.read_text())
-    info = read_info(None)
-    if unit_state(NIGHT_UNITS[0]) in ("active", "activating"):
-        say(f"{NIGHT_UNITS[0]} is running: the night rig owns the GPU. Not rolling back now.")
-        return 1
-    mark = WATCHDOG_DIR / "SWITCHING"
-    WATCHDOG_DIR.mkdir(parents=True, exist_ok=True)
-    mark.write_text(f"{os.getpid()} {int(time.time())} rollback\n")
+    switch_lock = take_switch_lock()
     try:
-        ok = rollback(backup, manifest, info, f"asked for by hand ({backup.name})")
+        LOG = open(backup / "switch.log", "a")
+        manifest = json.loads(manifest_file.read_text())
+        info = read_info(None)
+        if active_profile() != (manifest.get("new") or "") and not force:
+            say(f"profile.active is '{active_profile()}', but this backup switched to '{manifest.get('new')}': a later switch "
+                "happened, and undoing this one would move today's caches under the wrong tag. "
+                "Roll back the latest backup, or add --force if you know better.")
+            return 1
+        busy = night_blockers(window=False)
+        if busy:
+            for line in busy:
+                say(line)
+            say("Not rolling back now.")
+            return 1
+        catch_signals()
+        mark = WATCHDOG_DIR / "SWITCHING"
+        WATCHDOG_DIR.mkdir(parents=True, exist_ok=True)
+        mark.write_text(f"{os.getpid()} {int(time.time())} rollback\n")
+        try:
+            ok = rollback(backup, manifest, info, f"asked for by hand ({backup.name})")
+        finally:
+            mark.unlink(missing_ok=True)
+        return 0 if ok else 4
     finally:
-        mark.unlink(missing_ok=True)
-    return 0 if ok else 4
+        switch_lock.close()
 
 
 def do_list():
@@ -544,7 +837,7 @@ def main(argv):
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--rollback", metavar="BACKUPDIR")
-    ap.add_argument("--force", action="store_true", help="restart even if the profile is already active")
+    ap.add_argument("--force", action="store_true", help="restart even if the profile is already active; with --rollback, undo an older backup")
     ap.add_argument("--wait-idle", type=int, default=0, metavar="SECONDS",
                     help="wait up to this long for the router and the local-model lock to be free")
     ap.add_argument("--no-normal", action="store_true", help="do not record this profile as the one 'arbiter-mode normal' returns to")
@@ -555,7 +848,7 @@ def main(argv):
         if args.status:
             return do_status()
         if args.rollback:
-            return do_rollback(args.rollback)
+            return do_rollback(args.rollback, args.force)
         if not args.profile:
             ap.print_usage(sys.stderr)
             return 1
@@ -568,7 +861,7 @@ def main(argv):
         current = active_profile()
         info_old, cmds_old = command_lines(None)
         info_new, cmds_new = command_lines(target)
-        restart = [grouped(o) for _, o in cmds_old] != [grouped(n) for _, n in cmds_new]
+        restart = [grouped(o) for _, o in cmds_old] != [grouped(n) for _, n in cmds_new] or runs_other_than(cmds_new)
         problems = preflight(target, info_new, cmds_new, False)
         if current == target:
             say(f"'{target}' is already the active profile.")

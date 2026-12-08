@@ -11,6 +11,11 @@
 # `local/heavy` both point at the router, which does not look at the model id.
 # Mind the context: coder is 64k, heavy is 32k (see the profiles).
 #
+# A revert that is refused (busy router, night rig, guard) tells you with notify-send and tries
+# again in 15 minutes, until it works or you run `arbiter-mode normal --apply` yourself.
+# While any arbiter-heavy-revert*.timer is pending, the night runner waits (it will not start
+# a run that a switch could cut across).
+#
 # Which profile is "heavy": ARBITER_HEAVY_PROFILE (default ornith-122b).
 # Which is "normal": profile.normal, written by every successful switch to a
 # non-heavy profile (default qwen4).
@@ -23,10 +28,11 @@ SYSTEMCTL=${ARBITER_SYSTEMCTL:-systemctl}
 SYSTEMD_RUN=${ARBITER_SYSTEMD_RUN:-systemd-run}
 
 cmd=${1:-status}; shift || true
-apply=() ; after=""
+apply=() ; after=""; revert=0
 while (( $# )); do
   case $1 in
     --apply) apply=(--apply) ;;
+    --revert) revert=1 ;;      # set by the timer this script arms: retry on refusal
     --for) after=${2:?--for needs a duration such as 2h}; shift ;;
     *) echo "arbiter-mode: unknown option $1" >&2; exit 1 ;;
   esac
@@ -41,10 +47,12 @@ case $cmd in
   heavy)
     "$SWITCH" "$HEAVY" "${apply[@]}" --wait-idle "${ARBITER_WAIT_IDLE:-600}" || exit $?
     if [[ -n $after && ${#apply[@]} -gt 0 ]]; then
-      "$SYSTEMCTL" --user stop "$TIMER.timer" 2>/dev/null
+      "$SYSTEMCTL" --user stop "$TIMER*.timer" 2>/dev/null
+      # a revert service that failed earlier stays loaded and blocks the unit name
+      "$SYSTEMCTL" --user reset-failed "$TIMER*" 2>/dev/null
       "$SYSTEMD_RUN" --user --unit="$TIMER" --on-active="$after" \
         --description="arbiter: leave heavy mode after $after" \
-        "$ROOT/bin/arbiter-mode" normal --apply \
+        "$ROOT/bin/arbiter-mode" normal --apply --revert \
         && echo "heavy mode ends by itself in $after (cancel: systemctl --user stop $TIMER.timer)"
     elif [[ -n $after ]]; then
       echo "(dry run) with --apply, a timer would switch back to $normal after $after"
@@ -52,8 +60,22 @@ case $cmd in
     ;;
   normal)
     # A forgotten timer must not fire after the owner went back by hand.
-    [[ ${#apply[@]} -gt 0 ]] && "$SYSTEMCTL" --user stop "$TIMER.timer" 2>/dev/null
-    exec "$SWITCH" "$normal" "${apply[@]}" --wait-idle "${ARBITER_WAIT_IDLE:-600}"
+    [[ ${#apply[@]} -gt 0 ]] && "$SYSTEMCTL" --user stop "$TIMER*.timer" 2>/dev/null
+    if (( ! revert )); then
+      exec "$SWITCH" "$normal" "${apply[@]}" --wait-idle "${ARBITER_WAIT_IDLE:-600}"
+    fi
+    "$SWITCH" "$normal" "${apply[@]}" --wait-idle "${ARBITER_WAIT_IDLE:-600}"
+    rc=$?
+    if (( rc != 0 )); then
+      # Refused or failed: heavy mode must not stay on unnoticed. Say so, and try again later.
+      # A new unit name: this very service is still running, so $TIMER is taken.
+      notify-send -u critical "arbiter" "heavy mode did not end (switch exit $rc): trying again in ${ARBITER_RETRY_AFTER:-15min}" 2>/dev/null
+      echo "arbiter-mode: revert failed (exit $rc); retry in ${ARBITER_RETRY_AFTER:-15min}" >&2
+      "$SYSTEMD_RUN" --user --unit="$TIMER-retry-$(date +%s)" --on-active="${ARBITER_RETRY_AFTER:-15min}" \
+        --description="arbiter: leave heavy mode (retry)" \
+        "$ROOT/bin/arbiter-mode" normal --apply --revert >/dev/null
+    fi
+    exit $rc
     ;;
   *) echo "usage: arbiter-mode status | heavy [--apply] [--for 2h] | normal [--apply]" >&2; exit 1 ;;
 esac

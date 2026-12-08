@@ -5,7 +5,8 @@
 PROFILE_DESC="Qwen4-35B-A3B Q4_K_M + MTP draft file, 64k ctx, f16 KV, 12 of 40 expert layers on GPU (~12.7 GB VRAM)"
 PROFILE_READY=1
 _M=${ARBITER_MODELS:-$HOME/models}
-# Role alias first (consumers use it and never change), then the model's own name.
+# The role alias (consumers use it and never change), then the model's own name. The order does not
+# matter to the server (it keeps aliases in a sorted set) nor to bin/arbiter-switch (it checks membership).
 ALIAS=coder,qwen4-35b-a3b
 MODEL_Q8=$_M/qwen4/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf
 DRAFT_MODE=file

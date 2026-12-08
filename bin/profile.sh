@@ -8,6 +8,9 @@
 #   2. the first line of $ROOT/profile.active (bin/arbiter-switch writes it),
 #   3. ARBITER_PROFILE in config.local.sh.
 # None of the three: no profile, and config.local.sh alone says what runs.
+# A profile.active that names a missing or broken profile makes every script that sources
+# common.sh exit 1 (restart-router.sh and the launch scripts). stop-all.sh does not source it, so
+# it still works; delete profile.active (or run arbiter-switch --rollback) to get out.
 #
 # The profile is applied after config.local.sh and wins over it for every name
 # in PROFILE_VARS (and only those). A variable that was in the caller's environment wins over

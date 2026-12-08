@@ -13,7 +13,13 @@ export GGML_OP_OFFLOAD_MIN_BATCH=${GGML_OP_OFFLOAD_MIN_BATCH:-1000000}
 
 MODEL=${MODEL:-$MODEL_Q8}
 SERVER=$SERVER_MTP
-ALIAS=${ALIAS:-qwen3.8-flash-next-mtp}
+ALIAS=${ALIAS:-qwen3.8-flash-next-mtp}  # config.local.sh may name the model it serves
+# The router answers 409 to a role id ("coder", "heavy") that no backend serves, and
+# clients use "coder". A backend with no profile (ALIAS from config.local.sh, or the
+# default above) serves neither role, so "coder" goes first: the same line a profile gives.
+# A name that already holds a role, or a profile's own list, stays as it is.
+with_role_alias() { case ",$1," in *,coder,*|*,heavy,*) printf '%s' "$1" ;; *) printf 'coder,%s' "$1" ;; esac; }
+ALIAS=$(with_role_alias "$ALIAS")
 
 mapfile -t VISION_ARGS < <(vision_args "$MMPROJ")
 
