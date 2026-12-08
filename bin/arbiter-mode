@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Heavy mode on demand, and back.
+#
+#   arbiter-mode status
+#   arbiter-mode heavy  [--apply] [--for 2h]   switch to the heavy profile (ornith-122b)
+#   arbiter-mode normal [--apply]              switch back to the profile that ran before
+#
+# Without --apply it is a dry run (arbiter-switch's). With --for, a transient
+# timer switches back to normal after that long, so heavy mode is not left on
+# by accident. The consumers never change: OpenCode `local/coder` and
+# `local/heavy` both point at the router, which does not look at the model id.
+# Mind the context: coder is 64k, heavy is 32k (see the profiles).
+#
+# Which profile is "heavy": ARBITER_HEAVY_PROFILE (default ornith-122b).
+# Which is "normal": profile.normal, written by every successful switch to a
+# non-heavy profile (default qwen4).
+set -uo pipefail
+ROOT=${ARBITER_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
+SWITCH=${ARBITER_SWITCH:-$ROOT/bin/arbiter-switch}
+HEAVY=${ARBITER_HEAVY_PROFILE:-ornith-122b}
+TIMER=${ARBITER_REVERT_UNIT:-arbiter-heavy-revert}
+SYSTEMCTL=${ARBITER_SYSTEMCTL:-systemctl}
+SYSTEMD_RUN=${ARBITER_SYSTEMD_RUN:-systemd-run}
+
+cmd=${1:-status}; shift || true
+apply=() ; after=""
+while (( $# )); do
+  case $1 in
+    --apply) apply=(--apply) ;;
+    --for) after=${2:?--for needs a duration such as 2h}; shift ;;
+    *) echo "arbiter-mode: unknown option $1" >&2; exit 1 ;;
+  esac
+  shift
+done
+
+normal=qwen4
+[[ -r $ROOT/profile.normal ]] && normal=$(sed -n '1p' "$ROOT/profile.normal")
+
+case $cmd in
+  status) exec "$SWITCH" --status ;;
+  heavy)
+    "$SWITCH" "$HEAVY" "${apply[@]}" --wait-idle "${ARBITER_WAIT_IDLE:-600}" || exit $?
+    if [[ -n $after && ${#apply[@]} -gt 0 ]]; then
+      "$SYSTEMCTL" --user stop "$TIMER.timer" 2>/dev/null
+      "$SYSTEMD_RUN" --user --unit="$TIMER" --on-active="$after" \
+        --description="arbiter: leave heavy mode after $after" \
+        "$ROOT/bin/arbiter-mode" normal --apply \
+        && echo "heavy mode ends by itself in $after (cancel: systemctl --user stop $TIMER.timer)"
+    elif [[ -n $after ]]; then
+      echo "(dry run) with --apply, a timer would switch back to $normal after $after"
+    fi
+    ;;
+  normal)
+    # A forgotten timer must not fire after the owner went back by hand.
+    [[ ${#apply[@]} -gt 0 ]] && "$SYSTEMCTL" --user stop "$TIMER.timer" 2>/dev/null
+    exec "$SWITCH" "$normal" "${apply[@]}" --wait-idle "${ARBITER_WAIT_IDLE:-600}"
+    ;;
+  *) echo "usage: arbiter-mode status | heavy [--apply] [--for 2h] | normal [--apply]" >&2; exit 1 ;;
+esac

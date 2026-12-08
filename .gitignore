@@ -41,3 +41,7 @@ __pycache__/
 
 # Design prototypes for a dashboard view. Scratch: nothing imports them.
 bin/web/views/*/proto/
+
+# Which model profile runs (bin/arbiter-switch writes these), and the one arbiter-mode returns to.
+profile.active
+profile.normal

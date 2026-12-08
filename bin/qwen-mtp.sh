@@ -21,9 +21,14 @@ ARGS=(
   "${MTP_ARGS[@]}"
   "${VISION_ARGS[@]}"
   --n-gpu-layers "${NGL:-99}"
-  --n-cpu-moe "${N_CPU_MOE:-48}"
-                       # Attention and KV on the card, experts in RAM. VRAM is
-                       # the limit, not RAM. Raise it for a smaller card.
+)
+
+# Attention and KV on the card, experts in RAM. VRAM is the limit, not RAM.
+# Raise N_CPU_MOE for a smaller card. N_CPU_MOE=none leaves the flag out, for a
+# dense model.
+[[ ${N_CPU_MOE:-48} == none ]] || ARGS+=(--n-cpu-moe "${N_CPU_MOE:-48}")
+
+ARGS+=(
   --backend-sampling   # Sample on the card: +2 to +5% generate at temperature
                        # 1.0 on koishi, the same acceptance. llama.cpp turns it
                        # off for a request with a grammar, and the grammar
@@ -36,12 +41,23 @@ ARGS=(
   --ubatch-size "${UBATCH:-512}"
 )
 
+# KV cache type, from a profile. Unset: llama.cpp's own default (f16).
+[[ -n ${KV_K:-} ]] && ARGS+=(--cache-type-k "$KV_K")
+[[ -n ${KV_V:-} ]] && ARGS+=(--cache-type-v "$KV_V")
+
 # The draft's experts on the card unless CPU_MOE_DRAFT=0. Keeping them on the
 # CPU frees 2.5 GiB of VRAM (with them on the card the draft context did not fit
 # at ctx 150000) and costs 4 to 5% of generate speed: 14.4/19.0/17.0 against
 # 15.1/19.8/17.8 tok/s at ctx 130000, the same acceptance.
-if [[ ${CPU_MOE_DRAFT:-1} == 1 ]]; then
+# Only a draft model has experts of its own: with DRAFT_MODE self or none this is moot.
+if [[ ${CPU_MOE_DRAFT:-1} == 1 && $DRAFT_MODE == file ]]; then
   ARGS+=(--cpu-moe-draft)
+fi
+
+# Flags no profile field covers, as one string of words.
+if [[ -n ${EXTRA_ARGS:-} ]]; then
+  read -ra _extra <<<"$EXTRA_ARGS"
+  ARGS+=("${_extra[@]}")
 fi
 
 launch

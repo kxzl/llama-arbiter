@@ -1,0 +1,583 @@
+#!/usr/bin/env python3
+"""Switch the model llama-arbiter serves, with a backup and an automatic rollback.
+
+  arbiter-switch --list                 profiles and whether they are ready
+  arbiter-switch --status               what runs now
+  arbiter-switch PROFILE                dry run: the plan and the diff, nothing changes
+  arbiter-switch PROFILE --apply        do it
+  arbiter-switch --rollback BACKUPDIR   undo a switch (also printed after every apply)
+
+A switch is: stop llama-arbiter.service (the router parks every live cache),
+set the saved caches of the old model aside (a cache of one model is no use to
+another), write profile.active, start the unit, check it, and undo all of it
+if the check fails. bin/common.sh reads profile.active, so config.local.sh is
+never edited. See .claude/plan/switch-design.md for the reasons.
+
+It refuses while llm-night.service runs, while llm-guard is down or has
+tripped, and while the router is busy. It holds the owner's local-model lock
+(~/.cache/oc-local.lock) for the whole switch, so OpenCode jobs queue behind
+it and the cluster agent declines. A marker in the watchdog's state directory
+keeps the watchdog from restarting the unit under a switch.
+
+Exit: 0 done (or dry run), 1 refused or usage, 3 failed and rolled back,
+4 failed and the rollback failed too.
+"""
+import argparse
+import difflib
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(os.environ.get("ARBITER_ROOT") or Path(__file__).resolve().parent.parent)
+HOME = Path.home()
+UNIT = os.environ.get("ARBITER_UNIT", "llama-arbiter.service")
+NIGHT_UNITS = os.environ.get("ARBITER_NIGHT_UNITS", "llm-night.service llm-night-job.service").split()
+GUARD_UNIT = os.environ.get("ARBITER_GUARD_UNIT", "llm-guard.service")
+GUARD_FILE = Path(os.environ.get("ARBITER_GUARD_FILE", HOME / ".cache/llm-bench/GUARD_TRIPPED"))
+WATCHDOG_DIR = Path(os.environ.get("ARBITER_WATCHDOG_STATE_DIR", HOME / ".cache/llama-arbiter-watchdog"))
+LOCAL_LOCK = Path(os.environ.get("ARBITER_LOCAL_LOCK", HOME / ".cache/oc-local.lock"))
+BACKUPS = Path(os.environ.get("ARBITER_BACKUP_DIR", ROOT / "run/switch-backups"))
+LEGACY = os.environ.get("ARBITER_LEGACY_PROFILE", "qwen4")   # what config.local.sh alone runs
+HEAVY = os.environ.get("ARBITER_HEAVY_PROFILE", "ornith-122b")
+SYSTEMCTL = os.environ.get("ARBITER_SYSTEMCTL", "systemctl")
+START_TIMEOUT = int(os.environ.get("ARBITER_START_TIMEOUT", "2700"))
+STOP_TIMEOUT = int(os.environ.get("ARBITER_STOP_TIMEOUT", "240"))
+HEALTH_WAIT = int(os.environ.get("ARBITER_HEALTH_WAIT", "120"))
+CHAT_TIMEOUT = int(os.environ.get("ARBITER_CHAT_TIMEOUT", "300"))
+PROFILES = Path(os.environ.get("ARBITER_PROFILES_DIR", ROOT / "profiles"))
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+LOG = None
+
+
+def say(msg=""):
+    print(msg, flush=True)
+    if LOG:
+        LOG.write(msg + "\n")
+        LOG.flush()
+
+
+class Refused(Exception):
+    pass
+
+
+# ---- reading the configuration (bash is the only thing that can) -------------------------------
+
+def bash(script, *args, profile=None, extra_env=None):
+    """Run a bash snippet that has sourced bin/common.sh. profile None: the way a start would
+    resolve it now (profile.active, then config.local.sh); a name: that profile."""
+    env = {k: v for k, v in os.environ.items() if k != "ARBITER_PROFILE"}
+    env["ROOT"] = str(ROOT)
+    if profile:
+        env["ARBITER_PROFILE"] = profile
+    env.update(extra_env or {})
+    done = subprocess.run(["bash", "-c", 'source "$ROOT/bin/common.sh" >/dev/null || exit 7\n' + script, "bash", *args],
+                          env=env, capture_output=True, text=True, timeout=60)
+    if done.returncode != 0:
+        raise Refused(f"cannot read the configuration: {done.stderr.strip() or done.stdout.strip()}")
+    return done.stdout
+
+
+def read_info(profile=None):
+    out = bash('for n in RUN BLOCK_DIR ROUTER_PORT ALIAS PROFILE_DESC PROFILE_READY ARBITER_PROFILE CTX '
+               'KV_K KV_V N_CPU_MOE; do printf "%s=%s\\n" "$n" "${!n-}"; done\n'
+               'backend_rows | while read -r name port script rest; do printf "ROW=%s|%s|%s|%s\\n" "$name" "$port" "$script" "$rest"; done',
+               profile=profile)
+    info = {"rows": []}
+    for line in out.splitlines():
+        key, _, value = line.partition("=")
+        if key == "ROW":
+            info["rows"].append(value.split("|", 3))
+        else:
+            info[key] = value
+    if not info["rows"]:
+        raise Refused("no backend rows in BACKENDS")
+    info["run"] = Path(info["RUN"])
+    info["blocks"] = Path(info["BLOCK_DIR"]) if info.get("BLOCK_DIR") else info["run"] / "blocks"
+    info["aliases"] = [a for a in info["ALIAS"].split(",") if a]
+    return info
+
+
+def command_lines(profile=None):
+    """The llama-server command line of each backend, as the launch script would build it,
+    one 'flag value' string a line. Nothing is started."""
+    info = read_info(profile)
+    cmds = []
+    for name, port, script, rest in info["rows"]:
+        env = {k: v for k, v in os.environ.items() if k != "ARBITER_PROFILE"}
+        env.update(ROOT=str(ROOT), LAUNCH_PRINT="1", PORT=port)
+        if profile:
+            env["ARBITER_PROFILE"] = profile
+        for word in rest.split():
+            k, _, v = word.partition("=")
+            env[k] = v
+        done = subprocess.run(["bash", str(ROOT / "bin" / script)], env=env, capture_output=True, text=True, timeout=60)
+        if done.returncode != 0:
+            raise Refused(f"{script} for backend {name} did not print its command: {done.stderr.strip()}")
+        cmds.append((name, done.stdout.split("\n")[:-1]))
+    return info, cmds
+
+
+def grouped(tokens):
+    lines = []
+    for tok in tokens:
+        if tok.startswith("-") and not re.fullmatch(r"-\d+(\.\d+)?", tok) or not lines:
+            lines.append(tok)
+        else:
+            lines[-1] += " " + tok
+    return lines
+
+
+def model_files(tokens):
+    """Weights and draft the command names, every shard of a split file included."""
+    files = []
+    for i, tok in enumerate(tokens[:-1]):
+        if tok in ("--model", "--model-draft"):
+            path = tokens[i + 1]
+            m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", path)
+            if m:
+                total = int(m.group(2))
+                files += [path[:m.start()] + f"-{n:05d}-of-{total:05d}.gguf" for n in range(1, total + 1)]
+            else:
+                files.append(path)
+    return files
+
+
+# ---- systemd, files, health --------------------------------------------------------------------
+
+def systemctl(*args, timeout=60, check=False):
+    done = subprocess.run([SYSTEMCTL, "--user", *args], capture_output=True, text=True, timeout=timeout)
+    if check and done.returncode != 0:
+        raise RuntimeError(f"systemctl {' '.join(args)} failed: {done.stderr.strip() or done.stdout.strip()}")
+    return done
+
+
+def unit_state(unit):
+    return systemctl("is-active", unit).stdout.strip() or "unknown"
+
+
+def http(url, body=None, timeout=10):
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"} if body is not None else {})
+    with urllib.request.urlopen(req, timeout=timeout) as reply:
+        return reply.status, json.loads(reply.read() or b"null")
+
+
+def urls(info):
+    router = os.environ.get("ARBITER_ROUTER_URL", f"http://127.0.0.1:{info['ROUTER_PORT'] or 8090}")
+    backend = os.environ.get("ARBITER_BACKEND_URL", f"http://127.0.0.1:{info['rows'][0][1]}")
+    return router.rstrip("/"), backend.rstrip("/")
+
+
+def router_busy(info):
+    router, _ = urls(info)
+    try:
+        _, data = http(router + "/router/json", timeout=5)
+    except Exception:
+        return 0     # no router, nothing to be busy
+    return sum(int(b.get("busy") or 0) for b in data.get("backends", []))
+
+
+def health_check(info, expected_aliases, deadline):
+    """Router and backend answer, the backend serves the expected alias, a chat completion
+    works. Returns (ok, why)."""
+    router, backend = urls(info)
+    why = "no answer yet"
+    while True:
+        try:
+            http(router + "/router/json", timeout=5)
+            http(backend + "/health", timeout=5)
+            _, props = http(backend + "/props", timeout=10)
+            alias = props.get("model_alias") or ""
+            if expected_aliases and alias != expected_aliases[0]:
+                why = f"backend serves '{alias}', expected '{expected_aliases[0]}'"
+            else:
+                break
+        except Exception as err:
+            why = f"{type(err).__name__}: {err}"
+        if time.time() > deadline:
+            return False, why
+        time.sleep(min(5, max(0.1, HEALTH_WAIT / 20)))
+    try:
+        body = {"model": (expected_aliases or ["coder"])[0], "max_tokens": 16, "stream": False,
+                "messages": [{"role": "user", "content": "Reply with the single word: ok"}]}
+        status, data = http(router + "/v1/chat/completions", body, timeout=CHAT_TIMEOUT)
+        message = data["choices"][0]["message"]
+        if status != 200 or not (message.get("content") or message.get("reasoning_content")):
+            return False, f"chat completion gave HTTP {status} and no text"
+    except Exception as err:
+        return False, f"chat completion failed: {type(err).__name__}: {err}"
+    return True, "ok"
+
+
+def write_atomic(path, text):
+    tmp = path.with_name(path.name + ".new")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def active_profile():
+    f = ROOT / "profile.active"
+    return f.read_text().split("\n")[0].strip() if f.exists() else ""
+
+
+def swap_dirs(info, from_tag, to_tag, done):
+    """Set the saved caches of from_tag aside and bring those of to_tag back. Symmetric: the
+    rollback calls it with the tags the other way round. A tag that never had a directory gets
+    a fresh one from the router."""
+    if from_tag == to_tag:
+        return
+    for d in (info["run"] / "slots", info["blocks"]):
+        aside, back = d.with_name(f"{d.name}.{from_tag}"), d.with_name(f"{d.name}.{to_tag}")
+        if d.exists():
+            if aside.exists() and any(aside.iterdir()):
+                raise RuntimeError(f"{aside} exists and is not empty")
+            if aside.exists():
+                aside.rmdir()
+            os.rename(d, aside)
+            done.append(f"{d} -> {aside}")
+        if back.exists():
+            os.rename(back, d)
+            done.append(f"{back} -> {d}")
+
+
+def role(aliases):
+    return "heavy" if "heavy" in aliases else "normal"
+
+
+# ---- preflight ---------------------------------------------------------------------------------
+
+def preflight(target, info_new, cmds_new, wait_idle):
+    """Everything that must be true before the unit is touched. Returns a list of problems."""
+    problems = []
+    if info_new.get("PROFILE_READY") != "1":
+        problems.append(f"profile '{target}' is not ready (PROFILE_READY=0): its TODO values wait for the fit probes")
+    for name, tokens in cmds_new:
+        server = tokens[0]
+        if not (os.path.isfile(server) and os.access(server, os.X_OK)):
+            problems.append(f"backend {name}: no llama-server at {server}")
+        for f in model_files(tokens):
+            if not os.path.isfile(f):
+                problems.append(f"backend {name}: missing file {f}")
+    for unit in NIGHT_UNITS:
+        if unit_state(unit) in ("active", "activating", "reloading"):
+            problems.append(f"{unit} is running: the night rig owns the GPU")
+    if unit_state(GUARD_UNIT) != "active":
+        problems.append(f"{GUARD_UNIT} is not active: a model switch runs only under the guard")
+    if GUARD_FILE.exists():
+        problems.append(f"{GUARD_FILE} exists: llm-guard tripped and nobody has cleared it")
+    busy = router_busy(read_info(None))
+    if busy and not wait_idle:
+        problems.append(f"the router is busy ({busy} running); use --wait-idle SECONDS or retry later")
+    return problems
+
+
+def wait_for_idle(info, seconds):
+    end = time.time() + seconds
+    while router_busy(info):
+        if time.time() > end:
+            raise Refused(f"the router is still busy after {seconds}s")
+        time.sleep(min(10, max(0.1, seconds / 20)))
+
+
+# ---- the plan and the diff ---------------------------------------------------------------------
+
+def show_plan(current, target, info_old, info_new, cmds_old, cmds_new, problems, restart):
+    say(f"current profile: {current or '(none: config.local.sh)'}   aliases: {','.join(info_old['aliases'])}   ctx {info_old.get('CTX')}")
+    say(f"target profile:  {target}   {info_new.get('PROFILE_DESC', '')}")
+    say(f"                 aliases: {','.join(info_new['aliases'])}   ctx {info_new.get('CTX')}   ready: {info_new.get('PROFILE_READY') == '1'}")
+    for (name, old), (_, new) in zip(cmds_old, cmds_new):
+        diff = list(difflib.unified_diff(grouped(old), grouped(new), f"{name} now", f"{name} after", lineterm="", n=1000))
+        say("")
+        say(f"backend {name}, llama-server arguments:")
+        say("\n".join(diff[2:]) if diff else "  (identical)")
+    say("")
+    say("steps:")
+    if not restart:
+        say(f"  the command lines are identical: only write {ROOT / 'profile.active'}; no restart")
+    else:
+        old_tag, new_tag = current or LEGACY, target
+        say(f"  1. hold {LOCAL_LOCK} (OpenCode jobs queue), mark the watchdog ({WATCHDOG_DIR / 'SWITCHING'})")
+        say(f"  2. back up profile.active and the profile files to {BACKUPS}/<timestamp>-{old_tag}-to-{new_tag}/")
+        say(f"  3. systemctl --user stop {UNIT}   (the router parks every live cache)")
+        if old_tag != new_tag:
+            say(f"  4. set the saved caches of '{old_tag}' aside as slots.{old_tag} and blocks.{old_tag},"
+                f" bring back slots.{new_tag} and blocks.{new_tag} if they exist (a cache of one model does not fit another)")
+        else:
+            say(f"  4. the saved caches stay (same cache tag '{old_tag}')")
+        say(f"  5. write profile.active = {target}")
+        say(f"  6. systemctl --user start {UNIT}   (up to {START_TIMEOUT}s: the model loads)")
+        say(f"  7. check router, backend, the served alias '{info_new['aliases'][0]}' and a chat completion (up to {HEALTH_WAIT}s)")
+        say("  8. on any failure: undo 3 to 6 and start the old profile again, then check that")
+    say("")
+    if problems:
+        say("would refuse:")
+        for p in problems:
+            say(f"  - {p}")
+    else:
+        say(f"no problems found. Run it with: arbiter-switch {target} --apply")
+
+
+# ---- apply and rollback ------------------------------------------------------------------------
+
+def restore_state(backup, manifest):
+    """Put profile.active back as the backup has it."""
+    saved = backup / "profile.active"
+    if manifest["had_profile_active"]:
+        shutil.copyfile(saved, ROOT / "profile.active")
+    else:
+        (ROOT / "profile.active").unlink(missing_ok=True)
+
+
+def rollback(backup, manifest, info, reason, start_old=True):
+    """Undo a switch from its manifest. Returns True when the old profile serves again."""
+    say("")
+    say(f"ROLLBACK: {reason}")
+    old_tag, new_tag = manifest["old_tag"], manifest["new_tag"]
+    try:
+        if unit_state(UNIT) != "inactive":
+            systemctl("stop", UNIT, timeout=STOP_TIMEOUT)
+        # A start that failed halfway leaves the new model's processes in no unit's care.
+        subprocess.run(["bash", str(ROOT / "stop-all.sh")], env={**os.environ, "ROOT": str(ROOT)},
+                       capture_output=True, timeout=STOP_TIMEOUT)
+        swap_dirs(info, new_tag, old_tag, [])
+        restore_state(backup, manifest)
+    except Exception as err:
+        say(f"ROLLBACK FAILED while restoring files: {err}")
+        say(f"restore by hand from {backup} ({backup}/manifest.json lists what moved)")
+        return False
+    if GUARD_FILE.exists():
+        say(f"llm-guard has tripped ({GUARD_FILE}). The files are back as before, the unit is NOT started.")
+        say(f"After you have read {GUARD_FILE.parent / 'guard-trips.log'}: rm {GUARD_FILE}; systemctl --user start {UNIT}")
+        return False
+    if not manifest["was_active"] or not start_old:
+        say("files restored; the unit was not running before, so it is not started")
+        return True
+    done = systemctl("start", UNIT, timeout=START_TIMEOUT)
+    if done.returncode != 0:
+        say(f"ROLLBACK FAILED: start of {UNIT} failed: {done.stderr.strip()}")
+        return False
+    old_info = read_info(None)
+    ok, why = health_check(old_info, old_info["aliases"], time.time() + HEALTH_WAIT)
+    if not ok:
+        say(f"ROLLBACK FAILED: the old profile does not answer: {why}")
+        return False
+    say(f"rolled back: '{old_tag}' serves again")
+    return True
+
+
+def do_apply(target, args):
+    current = active_profile()
+    info_old = read_info(None)
+    info_new = read_info(target)
+    _, cmds_old = command_lines(None)
+    _, cmds_new = command_lines(target)
+    identical = [grouped(o) == grouped(n) for (_, o), (_, n) in zip(cmds_old, cmds_new)]
+    restart = not all(identical) or len(cmds_old) != len(cmds_new)
+    if current == target and not args.force:
+        say(f"'{target}' is already the active profile. Nothing to do (--force restarts it).")
+        return 0
+    problems = preflight(target, info_new, cmds_new, args.wait_idle)
+    if problems:
+        say("refused:")
+        for p in problems:
+            say(f"  - {p}")
+        return 1
+
+    old_tag = current or LEGACY
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = BACKUPS / f"{stamp}-{old_tag}-to-{target}"
+    backup.mkdir(parents=True)
+    global LOG
+    LOG = open(backup / "switch.log", "a")
+    was_active = unit_state(UNIT) == "active"
+    manifest = {"time": stamp, "old": current, "old_tag": old_tag, "new": target, "new_tag": target,
+                "had_profile_active": (ROOT / "profile.active").exists(), "was_active": was_active,
+                "restart": restart or args.force, "old_aliases": info_old["aliases"], "new_aliases": info_new["aliases"]}
+    if manifest["had_profile_active"]:
+        shutil.copyfile(ROOT / "profile.active", backup / "profile.active")
+    for name in {current, target} - {""}:
+        src = PROFILES / f"{name}.sh"
+        if src.exists():
+            shutil.copyfile(src, backup / f"profile-{name}.sh")
+    (backup / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    rollback_cmd = f"{ROOT / 'bin/arbiter-switch'} --rollback {backup}"
+    say(f"backup: {backup}")
+    say(f"rollback command: {rollback_cmd}")
+
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    lock = open(LOCAL_LOCK, "a") if LOCAL_LOCK.parent.exists() else None
+    mark = WATCHDOG_DIR / "SWITCHING"
+    try:
+        if lock:
+            say(f"taking the local-model lock {LOCAL_LOCK} (waits for a running OpenCode job)...")
+            end = time.time() + max(args.wait_idle, 1)
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.time() > end:
+                        say("the local-model lock is held by a running job; try again later or use --wait-idle")
+                        return 1
+                    time.sleep(0.2)
+        if args.wait_idle:
+            wait_for_idle(info_old, args.wait_idle)
+        WATCHDOG_DIR.mkdir(parents=True, exist_ok=True)
+        mark.write_text(f"{os.getpid()} {int(time.time())} {old_tag}->{target}\n")
+
+        if not (restart or args.force):
+            write_atomic(ROOT / "profile.active", target + "\n")
+            say(f"wrote profile.active = {target}; no restart (the command lines are identical)")
+            if not args.no_normal and role(info_new["aliases"]) == "normal":
+                write_atomic(ROOT / "profile.normal", target + "\n")
+            say(f"to undo: {rollback_cmd}")
+            return 0
+        if not was_active:
+            moved = []
+            swap_dirs(info_new, old_tag, target, moved)
+            write_atomic(ROOT / "profile.active", target + "\n")
+            say(f"{UNIT} is not running: wrote profile.active = {target} and moved the saved caches, did not start it")
+            say(f"to undo: {rollback_cmd}")
+            return 0
+
+        say(f"stopping {UNIT} (it parks the live caches)...")
+        done = systemctl("stop", UNIT, timeout=STOP_TIMEOUT)
+        if done.returncode != 0 or unit_state(UNIT) not in ("inactive", "failed"):
+            return fail(backup, manifest, info_old, f"could not stop {UNIT}: {done.stderr.strip()}")
+        moved = []
+        try:
+            swap_dirs(info_new, old_tag, target, moved)
+            write_atomic(ROOT / "profile.active", target + "\n")
+        except Exception as err:
+            return fail(backup, manifest, info_new, f"could not set the files: {err}")
+        for line in moved:
+            say(f"  moved {line}")
+        say(f"starting {UNIT} with '{target}' (the model loads; this takes minutes)...")
+        try:
+            done = systemctl("start", UNIT, timeout=START_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return fail(backup, manifest, info_new, f"start did not finish in {START_TIMEOUT}s")
+        if done.returncode != 0:
+            return fail(backup, manifest, info_new, f"start failed: {done.stderr.strip() or done.stdout.strip()}")
+        ok, why = health_check(info_new, info_new["aliases"], time.time() + HEALTH_WAIT)
+        if ok and GUARD_FILE.exists():
+            ok, why = False, f"llm-guard tripped ({GUARD_FILE.read_text().strip()[:200]})"
+        if not ok:
+            return fail(backup, manifest, info_new, f"health check failed: {why}")
+        if not args.no_normal and role(info_new["aliases"]) == "normal":
+            write_atomic(ROOT / "profile.normal", target + "\n")
+        say("")
+        say(f"DONE: '{target}' serves (alias '{info_new['aliases'][0]}', ctx {info_new.get('CTX')}).")
+        say(f"to undo: {rollback_cmd}")
+        return 0
+    finally:
+        mark.unlink(missing_ok=True)
+        if lock:
+            lock.close()
+
+
+def fail(backup, manifest, info, reason):
+    ok = rollback(backup, manifest, info, reason)
+    say(f"switch failed and was rolled back: {reason}" if ok else f"switch failed and the rollback did not finish: {reason}")
+    return 3 if ok else 4
+
+
+def do_rollback(backup):
+    global LOG
+    backup = Path(backup)
+    manifest_file = backup / "manifest.json"
+    if not manifest_file.exists():
+        say(f"no manifest.json in {backup}")
+        return 1
+    LOG = open(backup / "switch.log", "a")
+    manifest = json.loads(manifest_file.read_text())
+    info = read_info(None)
+    if unit_state(NIGHT_UNITS[0]) in ("active", "activating"):
+        say(f"{NIGHT_UNITS[0]} is running: the night rig owns the GPU. Not rolling back now.")
+        return 1
+    mark = WATCHDOG_DIR / "SWITCHING"
+    WATCHDOG_DIR.mkdir(parents=True, exist_ok=True)
+    mark.write_text(f"{os.getpid()} {int(time.time())} rollback\n")
+    try:
+        ok = rollback(backup, manifest, info, f"asked for by hand ({backup.name})")
+    finally:
+        mark.unlink(missing_ok=True)
+    return 0 if ok else 4
+
+
+def do_list():
+    for f in sorted(PROFILES.glob("*.sh")):
+        info = read_info(f.stem)
+        flag = "ready" if info.get("PROFILE_READY") == "1" else "NOT READY"
+        say(f"{f.stem:22} {flag:10} {role(info['aliases']):7} {','.join(info['aliases']):28} {info.get('PROFILE_DESC', '')}")
+    return 0
+
+
+def do_status():
+    info = read_info(None)
+    cur = active_profile()
+    normal = (ROOT / "profile.normal").read_text().strip() if (ROOT / "profile.normal").exists() else ""
+    say(f"profile.active: {cur or '(none: config.local.sh, the same as ' + LEGACY + ' by the equivalence test)'}")
+    say(f"mode: {role(info['aliases'])}   aliases: {','.join(info['aliases'])}   ctx: {info.get('CTX')}   {info.get('PROFILE_DESC', '')}")
+    say(f"normal profile (arbiter-mode normal goes here): {normal or LEGACY + ' (default)'}")
+    say(f"{UNIT}: {unit_state(UNIT)}   {NIGHT_UNITS[0]}: {unit_state(NIGHT_UNITS[0])}   {GUARD_UNIT}: {unit_state(GUARD_UNIT)}"
+        + (f"   GUARD_TRIPPED: yes" if GUARD_FILE.exists() else ""))
+    last = sorted(BACKUPS.glob("*")) if BACKUPS.exists() else []
+    if last:
+        say(f"last switch: {last[-1].name}   undo: {ROOT / 'bin/arbiter-switch'} --rollback {last[-1]}")
+    return 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("profile", nargs="?")
+    ap.add_argument("--apply", action="store_true", help="do it; without this it is a dry run")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--status", action="store_true")
+    ap.add_argument("--rollback", metavar="BACKUPDIR")
+    ap.add_argument("--force", action="store_true", help="restart even if the profile is already active")
+    ap.add_argument("--wait-idle", type=int, default=0, metavar="SECONDS",
+                    help="wait up to this long for the router and the local-model lock to be free")
+    ap.add_argument("--no-normal", action="store_true", help="do not record this profile as the one 'arbiter-mode normal' returns to")
+    args = ap.parse_args(argv)
+    try:
+        if args.list:
+            return do_list()
+        if args.status:
+            return do_status()
+        if args.rollback:
+            return do_rollback(args.rollback)
+        if not args.profile:
+            ap.print_usage(sys.stderr)
+            return 1
+        target = args.profile
+        if not NAME_RE.match(target) or not (PROFILES / f"{target}.sh").is_file():
+            say(f"no profile '{target}'. Known: {', '.join(p.stem for p in sorted(PROFILES.glob('*.sh')))}")
+            return 1
+        if args.apply:
+            return do_apply(target, args)
+        current = active_profile()
+        info_old, cmds_old = command_lines(None)
+        info_new, cmds_new = command_lines(target)
+        restart = [grouped(o) for _, o in cmds_old] != [grouped(n) for _, n in cmds_new]
+        problems = preflight(target, info_new, cmds_new, False)
+        if current == target:
+            say(f"'{target}' is already the active profile.")
+        show_plan(current, target, info_old, info_new, cmds_old, cmds_new, problems, restart)
+        return 0
+    except Refused as err:
+        say(f"refused: {err}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

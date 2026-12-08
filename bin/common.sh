@@ -7,6 +7,15 @@
 
 ROOT=${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 
+# A model profile (profiles/NAME.sh) holds everything that belongs to one model:
+# weights, draft, context, KV type, expert split, alias. bin/profile.sh picks
+# the active one and applies it after config.local.sh, so the profile wins over
+# a stale model line there, and a variable in the caller's environment (a sweep
+# through bin/restart-backend.sh) wins over the profile. No profile active: no
+# change from before.
+source "$ROOT/bin/profile.sh"
+profile_snapshot
+
 # Per-machine settings. Not tracked. See config.local.example.sh.
 # CONFIG_LOCAL names another file; the tests use it to read no machine config.
 CONFIG_LOCAL=${CONFIG_LOCAL:-$ROOT/config.local.sh}
@@ -23,6 +32,7 @@ for word in ${BACKEND_ROW:-}; do
   row_value[$name]=${!name-}
 done
 [[ -f $CONFIG_LOCAL ]] && source "$CONFIG_LOCAL"
+profile_apply || exit 1
 
 # Before rows named a model the config won, so each row value the config
 # changes is said. start_backend shows the line.
@@ -74,6 +84,13 @@ case $DRAFT_TYPE in
   dflash2) DRAFT_FILE=DFlash2/Qwen3.8-Flash-Next-DFlash2-Q8_0.gguf ;;
   none)    DRAFT_FILE= ;;
   *) echo "${0##*/}: DRAFT_TYPE must be mtp, dflash2 or none, got '$DRAFT_TYPE'" >&2; exit 1 ;;
+esac
+
+DRAFT_MODE=${DRAFT_MODE:-file}
+case $DRAFT_MODE in
+  file|none) ;;
+  self) [[ $DRAFT_TYPE == mtp ]] || { echo "${0##*/}: DRAFT_MODE=self needs DRAFT_TYPE=mtp, got '$DRAFT_TYPE'" >&2; exit 1; } ;;
+  *) echo "${0##*/}: DRAFT_MODE must be file, self or none, got '$DRAFT_MODE'" >&2; exit 1 ;;
 esac
 
 # Override these in config.local.sh for a model with other filenames.
@@ -156,15 +173,24 @@ export GOMP_SPINCOUNT=${GOMP_SPINCOUNT:-0}
 # The sampling a model's card asks for. A row of another model sets its own.
 SAMPLING=(--temp "${TEMP:-1.0}" --top-p "${TOP_P:-0.95}" --top-k "${TOP_K:-20}"
           --min-p "${MIN_P:-0.0}")
+# A profile for a model with other sampling settings names them whole.
+[[ -n ${SAMPLING_ARGS:-} ]] && read -ra SAMPLING <<<"$SAMPLING_ARGS"
 # draft_args <draft-file>: the speculative flags, empty for DRAFT_TYPE=none.
-# 3 drafted tokens for both draft types: a verify step runs at most 4 tokens
-# fast (QSA). DRAFT=none: no draft file. The MTP draft then uses the head
-# inside the model, if the model holds one (Qwen4 does). A separate file put
-# the same tensors on the card again.
+# 3 drafted tokens by default for both draft types: a verify step runs at most
+# 4 tokens fast (QSA). N_DRAFT_MAX overrides it.
+# DRAFT_MODE: file (default) is a separate draft model, or none as the file: the
+# MTP draft then uses the head inside the model, if the model holds one (Qwen4
+# does; a separate file put the same tensors on the card again). self is the
+# same for a profile (no --model-draft). none is no speculation. A profile sets it.
 draft_args() {
   [[ $DRAFT_TYPE == none ]] && return 0
-  [[ $1 == none ]] || printf '%s\n' --model-draft "$1"
-  printf '%s\n' --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max 3
+  case ${DRAFT_MODE:-file} in
+    file)
+      [[ $1 == none ]] || printf '%s\n' --model-draft "$1"
+      printf '%s\n' --spec-type "draft-$DRAFT_TYPE" --spec-draft-n-max "${N_DRAFT_MAX:-3}" ;;
+    self) printf '%s\n' --spec-type draft-mtp --spec-draft-n-max "${N_DRAFT_MAX:-3}" ;;
+    *) ;;
+  esac
 }
 mapfile -t MTP_ARGS < <(draft_args "$DRAFT")
 
@@ -277,7 +303,8 @@ prime() {
   local shard keep=() head=${MODEL%%-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9].gguf}
   local -A seen=()
   shopt -s nullglob
-  for shard in "$head"*.gguf "$MODEL" "$DRAFT"; do
+  local draft=(); [[ $DRAFT_MODE == file ]] && draft=("$DRAFT")
+  for shard in "$head"*.gguf "$MODEL" "${draft[@]}"; do
     [[ -f $shard && -z ${seen[$shard]:-} ]] || continue
     seen[$shard]=1
     # shellcheck disable=SC2053  # PRIME_SKIP is a pattern, by design
@@ -333,6 +360,16 @@ prime() {
 slot_dir() { printf '%s\n' "${SLOT_DIR:-$RUN/slots}"; }
 
 launch() {
+  # LAUNCH_PRINT=1: print the command line, one word a line, and stop. The
+  # switch tool diffs these for its dry run. Nothing is started or checked.
+  if [[ ${LAUNCH_PRINT:-0} == 1 ]]; then
+    printf '%s\n' "$SERVER" --model "$MODEL" --alias "$ALIAS" --threads "$THREADS" \
+      "${COMMON[@]}" "${SAMPLING[@]}" "${ARGS[@]}"
+    exit 0
+  fi
+  # A profile whose numbers are still guesses (PROFILE_READY=0) must not serve.
+  [[ ${PROFILE_READY:-1} == 1 || ${ARBITER_ALLOW_UNREADY:-0} == 1 ]] ||
+    die "profile '${ARBITER_PROFILE:-?}' is not ready (PROFILE_READY=0): its TODO values are not measured yet"
   local slots
   slots=$(slot_dir) || exit 1
   mkdir -p "$slots"
