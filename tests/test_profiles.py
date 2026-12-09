@@ -72,7 +72,11 @@ class Shipped(unittest.TestCase):
         # so a rollback of the first adoption, or a start before it, still answers to "coder".
         self.assertEqual(value_of(legacy, "--alias"), "coder,qwen4-35b-a3b")
         self.assertEqual(value_of(qwen4, "--alias"), "coder,qwen4-35b-a3b")
-        self.assertEqual(qwen4, legacy)
+        # The profile drafts 2 tokens (night-1 bench 2026-12-09); the no-profile path keeps the default 3.
+        self.assertEqual(value_of(qwen4, "--spec-draft-n-max"), "2")
+        self.assertEqual(value_of(legacy, "--spec-draft-n-max"), "3")
+        same = lambda words: [w for i, w in enumerate(words) if not (i and words[i - 1] == "--spec-draft-n-max")]
+        self.assertEqual(same(qwen4), same(legacy))
 
     def test_qwen4_flags_are_the_prod_flags(self):
         env = Env(self)
@@ -80,7 +84,7 @@ class Shipped(unittest.TestCase):
         self.assertEqual(value_of(words, "--n-cpu-moe"), "28")
         self.assertEqual(value_of(words, "--ctx-size"), "65536")
         self.assertEqual(value_of(words, "--model-draft"), f"{HOME}/models/qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf")
-        self.assertEqual(value_of(words, "--spec-draft-n-max"), "3")
+        self.assertEqual(value_of(words, "--spec-draft-n-max"), "2")
         self.assertIn("--cpu-moe-draft", words)
         self.assertNotIn("--cache-type-k", words)
 
