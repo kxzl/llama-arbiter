@@ -60,6 +60,12 @@ if [[ ${CPU_MOE_DRAFT:-1} == 1 && $DRAFT_MODE == file ]]; then
   ARGS+=(--cpu-moe-draft)
 fi
 
+# Thinking budget, from a profile. Unset: llama.cpp default (unlimited). The message is its own
+# field because EXTRA_ARGS splits on spaces and cannot carry one. The budget turns --backend-sampling
+# off by itself (llama.cpp, common/sampling.cpp), so a profile that sets it samples on the CPU.
+[[ -n ${REASONING_BUDGET:-} ]] && ARGS+=(--reasoning-budget "$REASONING_BUDGET")
+[[ -n ${REASONING_BUDGET_MESSAGE:-} ]] && ARGS+=(--reasoning-budget-message "$REASONING_BUDGET_MESSAGE")
+
 # Flags no profile field covers, as one string of words.
 if [[ -n ${EXTRA_ARGS:-} ]]; then
   read -ra _extra <<<"$EXTRA_ARGS"

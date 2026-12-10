@@ -88,6 +88,35 @@ class Shipped(unittest.TestCase):
         self.assertIn("--cpu-moe-draft", words)
         self.assertNotIn("--cache-type-k", words)
 
+    def test_bonsai27b_c65k_is_the_duel_server(self):
+        """The flags of night job 34-duel-bonsai27b-c65k-s2 (its server.args), plus the arbiter's own."""
+        env = Env(self)
+        words = env.words(ARBITER_PROFILES_DIR=str(REPO / "profiles"), ARBITER_PROFILE="bonsai27b-c65k")
+        self.assertEqual(value_of(words, "--alias"), "coder,ternary-bonsai-2.5-27b")
+        self.assertEqual(value_of(words, "--model"), f"{HOME}/models/Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf")
+        self.assertEqual(value_of(words, "--n-gpu-layers"), "99")
+        self.assertEqual(value_of(words, "--ctx-size"), "65536")
+        self.assertEqual(value_of(words, "--cache-type-k"), "q8_0")
+        self.assertEqual(value_of(words, "--cache-type-v"), "q8_0")
+        self.assertEqual(value_of(words, "--spec-type"), "draft-mtp")
+        self.assertEqual(value_of(words, "--spec-draft-n-max"), "3")
+        self.assertNotIn("--model-draft", words)      # the MTP head is in the model file
+        self.assertNotIn("--n-cpu-moe", words)        # dense
+        self.assertEqual(value_of(words, "--reasoning-budget"), "3000")
+        self.assertEqual(value_of(words, "--reasoning-budget-message"), "Okay, I have enough. Now the answer.")
+        self.assertEqual(value_of(words, "--reasoning-effort"), "medium")
+        self.assertEqual(value_of(words, "-fit"), "off")
+        self.assertEqual(words[len(words) - 1 - words[::-1].index("--flash-attn") + 1], "on")  # the last one wins
+        for flag, value in (("--temp", "1.0"), ("--top-p", "0.95"), ("--top-k", "20"), ("--min-p", "0.0"),
+                            ("--presence-penalty", "0.0")):
+            self.assertEqual(value_of(words, flag), value, flag)
+
+    def test_only_the_bonsai_profile_sets_a_reasoning_budget(self):
+        env = Env(self)
+        for path in sorted((REPO / "profiles").glob("*.sh")):
+            words = env.words(ARBITER_PROFILES_DIR=str(REPO / "profiles"), ARBITER_PROFILE=path.stem)
+            self.assertEqual("--reasoning-budget" in words, path.stem == "bonsai27b-c65k", path.name)
+
     def test_every_shipped_profile_loads_and_names_a_role_alias(self):
         env = Env(self)
         for path in sorted((REPO / "profiles").glob("*.sh")):
@@ -206,6 +235,18 @@ class Shapes(unittest.TestCase):
         self.assertIn("--swa-full", words)
         self.assertEqual(value_of(words, "--temp"), "0.6")
         self.assertNotIn("--top-p", words)
+
+    def test_reasoning_budget_and_its_message_come_through_and_unset_ones_do_not(self):
+        words = self.words("REASONING_BUDGET=1500\nREASONING_BUDGET_MESSAGE='Stop, answer now.'\n")
+        self.assertEqual(value_of(words, "--reasoning-budget"), "1500")
+        self.assertEqual(value_of(words, "--reasoning-budget-message"), "Stop, answer now.")
+        words = self.words("")
+        self.assertNotIn("--reasoning-budget", words)
+        self.assertNotIn("--reasoning-budget-message", words)
+
+    def test_a_budget_in_the_environment_beats_the_profile(self):
+        words = self.words("REASONING_BUDGET=1500\n", REASONING_BUDGET="800")
+        self.assertEqual(value_of(words, "--reasoning-budget"), "800")
 
     def test_bad_draft_mode_is_refused(self):
         code, _, err = Env(self, {"a": PROFILE + "DRAFT_MODE=eagle\n"}).launch(ARBITER_PROFILE="a")
