@@ -23,22 +23,33 @@ The CUDA patches in the series are not compiled by this build.
 ## Settings (config.local.sh, not tracked)
 
 Model `Qwen4-35B-A3B-UD-IQ3_XXS` (16.0 GiB without the lazy 10.7 GiB table; the MTP head is
-inside the file, so `DRAFT=none`), f16 KV, ctx 65536, `UBATCH=512`, `BATCH=2048`,
+inside the file, so `DRAFT=none`), f16 KV, ctx 65536, `UBATCH=1024`, `BATCH=2048`,
 `N_DRAFT_MAX=2`, `N_CPU_MOE=22`, `GGML_OP_OFFLOAD_MIN_BATCH=32`, `-fit off`, threads 6,
-`PRIME=0`. A second instance beside a running one needs its own ports and RUN dir:
-`ROUTER_PORT=8290`, backend 8280, `RUN=$ROOT/run`. Never let a script default to 8090.
+`PRIME=0`, no `--spec-draft-p-min`. A second instance beside a running one needs its own ports
+and RUN dir: `ROUTER_PORT=8290`, backend 8280, `RUN=$ROOT/run`. Never let a script default to
+8090. The row names the aliases the router answers to: `solo 8280 qwen-mtp.sh ALIAS=coder,qwen4-35b-a3b-iq3`
+(no `DEFAULT_MODEL` and no `model` in `backends.local.json` for a single model).
 
-## Measured on 16 Dec 2026 (one 7.1k-token coding prompt, then a follow-up, max_tokens 600, temp 0)
+## Measured on 17 Dec 2026 (host quiet, load average under 3.5)
 
-| setting | VRAM free while serving | prefill tok/s | decode tok/s | draft acceptance |
+One 7.1k-token coding prompt, then a follow-up of about 350 new tokens, max_tokens 600, temperature 0,
+`reasoning_effort: low`, a fresh server for each line, sent straight to the backend. `--n-cpu-moe 22`
+for all. Prefill is the cold 7.1k prompt; decode is turn 1 / turn 2; VRAM is what the card has free
+while serving (the desktop holds 2.7 GB of it).
+
+| setting | prefill tok/s | decode tok/s | draft acceptance | VRAM free |
 |---|---|---|---|---|
-| `--n-cpu-moe 22` | 1938 MiB | 344 | 22.5 | 0.66 |
-| `--n-cpu-moe 20` | 1322 MiB | 353 | 29.3 | 0.70 |
-| `--n-cpu-moe 26` | 3330 MiB | (contended) | (contended) | 0.71 |
+| `-ub 512` (run 1 / run 2 of the same setting) | 382 / 392 | 31.8 / 33.7 and 40.0 / 40.9 | 0.66 / 0.80 | 1936 MiB |
+| `-ub 256` | 239 | 31.7 and 33.7 | 0.70 / 0.59 | 1989 MiB |
+| **`-ub 1024`** | **594** | 35.5 and 38.1 | 0.69 / 0.80 | 1834 MiB |
+| `GGML_OP_OFFLOAD_MIN_BATCH=100000` | 227 | 33.5 and 39.6 | 0.64 / 0.87 | 2111 MiB |
+| `--spec-draft-p-min 0.7` | 391 | 31.7 and 39.8 | 0.87 / 0.91 | 1936 MiB |
 
-The desktop and other programs hold 2.7 GB of the card, so free VRAM is what is left after them.
-These are not clean numbers: from 23:09 other jobs on the host (container builds, tests)
-pushed the load average to 13-22, and decode of the later runs fell to 2-6 tok/s. Only the
-`n-cpu-moe 22` run (before the load) and the VRAM figures are reliable. The planned sweep of
-`-ub 1024/2048`, `GGML_OP_OFFLOAD_MIN_BATCH=100000` and `--spec-draft-p-min 0.7` did not
-produce numbers. Rerun it on a quiet host; keep the best of it in config.local.sh.
+Two runs of the same setting differ by 2-6%, so decode differences under 6% are noise.
+`-ub 1024` reads the prompt 55% faster than 512 for 100 MiB of VRAM and does not change decode.
+Turning the expert offload for large batches off costs 40% of prefill and gives back only 175 MiB.
+A p-min of 0.7 raises the acceptance but not the speed. Not tried: `-ub 2048`, `--n-cpu-moe` other than 22
+(20 left 1.3 GB free in an earlier, load-disturbed run).
+
+The router on :8290 in front of this backend answered `coder` and `qwen4-35b-a3b-iq3`, and refused
+`heavy` with 409 (no backend lists it).
