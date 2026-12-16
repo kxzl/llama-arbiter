@@ -1,5 +1,5 @@
-From 4ef9d6b5dde6ae5483ac6fecd0aa768aa08557ff Mon Sep 17 00:00:00 2001
-From: Vortiago <atle@havso.net>
+From 0da3ab484e679cd71d0a9c973254933dcac6accd Mon Sep 17 00:00:00 2001
+From: Atle <atle@havso.net>
 Date: Wed, 7 Oct 2026 11:54:58 +0200
 Subject: [PATCH] test(test-backend-ops): Qwen3.8-Flash-Next expert perf cases,
  and a thread count
@@ -15,10 +15,10 @@ runs on one.
  1 file changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 3191836d9..0625c8fa1 100644
+index 451500133..ff43a18d6 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -16957,6 +16957,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -18263,6 +18263,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
      test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_F32));
      test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_Q4_0));
      test_cases.emplace_back(new test_lightning_indexer(128, 4, 1088, 1024, 1, 1, GGML_TYPE_F8_E4M3));
@@ -33,7 +33,7 @@ index 3191836d9..0625c8fa1 100644
      // SWIGLU at a 27B-class FFN width, fused [gate|up] vs split operands
      // note: same bytes either way, so a backend that indexes them differently shows it here
      for (ggml_type type : {GGML_TYPE_F16, GGML_TYPE_F32, GGML_TYPE_BF16}) {
-@@ -18356,7 +18364,9 @@ int main(int argc, char ** argv) {
+@@ -19711,7 +19719,9 @@ int main(int argc, char ** argv) {
          ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
          auto ggml_backend_set_n_threads_fn = (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads");
          if (ggml_backend_set_n_threads_fn) {

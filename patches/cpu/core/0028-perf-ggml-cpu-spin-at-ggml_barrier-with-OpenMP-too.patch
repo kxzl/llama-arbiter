@@ -1,5 +1,5 @@
-From 6986ebde79858cbee1e4167c4af1f10f1b69bd94 Mon Sep 17 00:00:00 2001
-From: Vortiago <atle@havso.net>
+From 90a7b5939b823d76e27df2ee1206481014233e2a Mon Sep 17 00:00:00 2001
+From: Atle <atle@havso.net>
 Date: Wed, 7 Oct 2026 20:28:45 +0200
 Subject: [PATCH] perf(ggml-cpu): spin at ggml_barrier with OpenMP too
 
@@ -27,10 +27,10 @@ Claude-Session: https://claude.ai/code/session_01C6MCJC4HTKxvuGjKjqDuqQ
  1 file changed, 4 insertions(+), 4 deletions(-)
 
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index b2bd7a832..f84c622a2 100644
+index 704aa8bb5..b4cc93115 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -589,9 +589,10 @@ void ggml_barrier(struct ggml_threadpool * tp) {
+@@ -595,9 +595,10 @@ void ggml_barrier(struct ggml_threadpool * tp) {
          return;
      }
  
@@ -44,7 +44,7 @@ index b2bd7a832..f84c622a2 100644
      int n_passed = atomic_load_explicit(&tp->n_barrier_passed, memory_order_relaxed);
  
      // enter barrier (full seq-cst fence)
-@@ -618,7 +619,6 @@ void ggml_barrier(struct ggml_threadpool * tp) {
+@@ -624,7 +625,6 @@ void ggml_barrier(struct ggml_threadpool * tp) {
      #else
      atomic_thread_fence(memory_order_seq_cst);
      #endif
