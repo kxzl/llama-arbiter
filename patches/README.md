@@ -1,11 +1,11 @@
 # Patches to llama.cpp
 
 Two sets of patches change llama.cpp for this router. Both are made against
-ggml-org master `94c8dd337` (9 Dec 2026), the commit that `llama-ref` names.
-Together they give the tree of `rel/9.1`, plus the server patch
-`anthropic-reports-generation`, which `rel/9.1` lacks.
-The series on `dd3417bdc` is in git history at `22d206c`, the series on
-`ee4671584` at `eb04539`, and the series on `8e1642198` at `44ed6ca`.
+ggml-org master `e14727229` (16 Dec 2026, `b13393` + 7), the commit that
+`llama-ref` names. "Moved to e14727229" below says what the move changed.
+The series on `94c8dd337` is in git history at `bbf16ef`, the series on
+`dd3417bdc` at `22d206c`, the series on `ee4671584` at `eb04539`, and the
+series on `8e1642198` at `44ed6ca`.
 
 - The server patches in this directory change `llama-server`. One of them
   is required.
@@ -22,7 +22,7 @@ top of the one before it, and an optional set applies only on top of core.
 ## The server patches
 
 Each server patch is a separate change, so that each one can be read on its
-own and offered upstream on its own. Each applies to `94c8dd337` on its own.
+own and offered upstream on its own. Each applies to `e14727229` on its own.
 
 One of them is required: the router does not work without
 `slots-report-the-prompt-size`. It also needs two features that were patches
@@ -206,45 +206,55 @@ The patch applies to `dd3417bdc` as it is. The gate below ran with it.
 
 ## The CPU speed patches
 
-The patches are branch `rel/9.1` in `llama.cpp-rel91`, in two tiers. That
-branch holds core, I1 and Q1. They began as the CPU stack `perf/stack4`;
-later patches added the GPU layout's scheduler and CUDA changes. The
-measurements in the table are from the base each patch was made on, not from
-rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
+The patches come in two tiers. On `94c8dd337` they were branch `rel/9.1` in
+`llama.cpp-rel91`, which holds core, I1 and Q1. They began as the CPU stack
+`perf/stack4`; later patches added the GPU layout's scheduler and CUDA
+changes. The measurements in the table are from the base each patch was made
+on, not from rel8; `docs/GPU-FOLLOWUPS.md` has rel8's own A/B.
 
-- **Core**, in `cpu/core/`, is 52 patches. It applies by default. Every change in it gives the same bits as the base, except U4 and
-  core/0049. U4 changes the order in which batch-1 decode attention sums, so
-  its output is numerically close, not the same. core/0049 (upstream #33007)
-  changes how the QSA selection is read: KLD 0.011 against rel8. core/0050
-  changes only which tokens the draft proposes after an image; the target
-  checks each one, so the output is the same.
+- **Core**, in `cpu/core/`, is 51 patches. It applies by default. Every change in it gives the same bits as the base, except U4.
+  U4 changes the order in which batch-1 decode attention sums, so its output
+  is numerically close, not the same. core/0049 changes only which tokens the
+  draft proposes after an image; the target checks each one, so the output is
+  the same. The QSA row lists (#33007) were core/0049 on `94c8dd337`; upstream
+  has them now.
 - **Optional**, in `cpu/optional/<name>/`, is one directory for each change
   that moves the model's output a little: I1 and Q1. Each set is made on top
   of core alone. The sets apply in any combination, always in name order.
-- **P1**, in `cpu/optional/P1/`, adds the PTQ1_0 format that Bonsai 2.5's
-  smallest files use. 0001 is upstream PRs #29672 (format, CPU) and #29676
-  (CUDA) as of 11 Dec 2026; drop it when they are merged. 0002 is our fix
+- **P1**, in `cpu/optional/P1/`, adds CUDA support for the PTQ1_0 format that
+  Bonsai 2.5's smallest files use. The format and its CPU side are upstream
+  (#29672). 0001 is upstream PR #29676 (CUDA) as of 14 Dec 2026; drop it when
+  it is merged. 0002 is our fix
   for them: their PTQ1_0 mat-vec ran only the first matrix of our mmvq multi
   groups (core), so MTP drafts were 3.6% accepted and logits went NaN.
   test-backend-ops MUL_MAT_MULTI covers it: 9 cases fail without 0002.
-  It changes nothing for other types. koishi builds it as
-  `CPU_OPTIONAL="I1 P1 Q1"`, the tree of `llama.cpp-rel92-ptq1`, for Bonsai
-  alone.
+  It changes nothing for other types. Build it as
+  `CPU_OPTIONAL="I1 P1 Q1"`, for Bonsai alone. On `94c8dd337` that gave the
+  tree of `llama.cpp-rel92-ptq1`.
 
 To build with both optional sets, run:
 
     CPU_OPTIONAL="I1 Q1" tools/get-llama.sh
 
-Core, I1 and Q1 on the server patches without `anthropic-reports-generation`
-give the tree of `rel/9.1` exactly. `tools/README.md`
-says how `get-llama.sh` finds a patch already applied, and how to write
-`cpu/` again from a branch with `tools/export-cpu-patches.sh`.
+On `e14727229` the server patches and core give tree
+`a3d2c8b01814e0d9d12f68740ca9b045bd3ec2e2`; with I1 and Q1,
+`dd03742ba596b59b1fce8cb832cc552737cfecca`; with I1, P1 and Q1,
+`e638f1603896d79bb27d554dfad4d783ced9cdd3`. To get the branch back for
+`tools/export-cpu-patches.sh`, check out `e14727229` and `git am` the server
+patches, then `cpu/core/`, then the optional sets in name order. On
+`94c8dd337`, core, I1 and Q1 on the server patches without
+`anthropic-reports-generation` gave the tree of `rel/9.1` exactly.
+`tools/README.md` says how `get-llama.sh` finds a patch already applied, and
+how to write `cpu/` again from a branch with `tools/export-cpu-patches.sh`.
 
 The patches change the CPU backend and its tests, with two exceptions in
 `ggml.c`, which every backend shares. U4's 0010 aligns a host buffer of 4 MiB
 or more to 2 MiB and asks Linux for transparent huge pages. Q1 adds a top-k
 hint to `ggml_argsort_top_k`. The CUDA argsort reads only the sort order, so it
 ignores the hint.
+
+The sections from here to "What each one does" give each patch the number
+it had on its own pin.
 
 ### Dropped in rel8
 
@@ -280,6 +290,96 @@ it, not with its own logic:
 `core/0050` (DFlash fills the draft cache up to the target's position) was
 `core/0051` on `ee4671584`. Upstream has no change to `common/speculative.cpp`
 between the two pins, so it applies as it is.
+
+### Moved to e14727229
+
+The move from `94c8dd337` to `e14727229` picks up upstream #33695 (DFlash2 for
+Qwen4-35B-A3B), #34202 (a draft context shares the target's compute
+buffers), #34164 (PLE conv) and #34789 (Metal FA `kv_rows` gather).
+
+- The five server patches apply as they are.
+- `core/0049` of `94c8dd337` (QSA through K/V row lists) is dropped: upstream
+  #33007 merged it, as the internal custom op `ggml_internal_top_k_rows` in
+  place of `GGML_OP_TOP_K_ROWS`. `core/0050` to `0052` are now `0049` to
+  `0051`.
+- Upstream #34725 split `ggml-cuda/common.cuh`. The hunks of `core/0019`,
+  `0037`, `0038`, `0039` and `0042` for the CUDA context now go to
+  `common-context.cuh`, and the MMVQ fusion arguments of `core/0023` to
+  `mm.cuh`.
+- Ports where the intent needed new code, not only new context:
+  - `core/0007`, `optional/I1/0002`: #34062 made `dsv4_hc_post` and
+    `dsv4_hc_pre` templates over F32 and BF16. The row walk and the SIMD
+    gated path run for F32 only; BF16 keeps upstream's scalar loop.
+  - `core/0012`: #33664 lets the tiled flash attention path take quantized
+    and mixed K/V. The sparse prefill kernel packs K and V both as F16 or
+    both as F32, so its gate and the plan's work buffer now ask for that
+    (`ggml_fa_sparse_kv_types_ok` in `common.h`); the rest stay on the tiled
+    path. Without it, 2 of upstream's sparse-mask cases (#28098: Q8_0 and
+    F8_E4M3 K/V, `n_kv_max` 512, 64 rows) failed on the CPU with NaN and
+    garbage; unpatched `e14727229` passes them because its CPU ignores the
+    hint. Two new cases (F16 K with Q8_0 or F32 V) test the same-type half.
+  - `core/0020`, `0039`: #33256 gives each split its own host weight copy.
+    `copy_input` takes the input's index, and the late-split check reads
+    `inputs[i].tensor`, `split_input_requires_copy` and `split_input_copy`.
+  - `core/0023`: #33024 lets MMVQ write a BF16 result and bounds rows with
+    `nrows_dst`. A multi launch sets `nrows_dst` per matrix and stays F32.
+  - `core/0024`: #34513 builds the CDNA MMF tiles on HIP only. The 16-row
+    tiles build on CUDA only; only Turing and later pick them.
+  - `core/0025`: after #33024 the MMVQ launcher passes `dst` as `void *`. The
+    warp-per-row-pair kernel writes F32, so it runs for an F32 `dst` only; a
+    BF16 `dst` takes `mul_mat_vec_q`. The patch applied without a conflict and
+    failed only in the CUDA compile.
+  - `core/0034`: #34202 syncs the contexts that share buffers at the top of
+    `sched_reserve`; the sampler-key check follows it.
+  - `core/0039`: `ggml_cuda_graph_ready` repeats the test of
+    `ggml_cuda_graph_update_required`, which now also compares the convert
+    scratch pointer (`extra_data`, from the convert-scratch change). Without
+    it the gate never engaged for a graph with such a scratch. Found by
+    reading the code, not on a card.
+  - `optional/P1`: 0001 is now #29676 alone, at its head `2067fd224`, taken
+    as its diff against its base `ca230f755`. #29676 predates #33024, so its
+    PTQ1_0 case in `mul_mat_vec_q_switch_type` gains the `nrows_dst`
+    argument. 0002 applies its loop to the PR's new dedicated kernel, which
+    writes F32 only.
+- `core/0039` also fixes a bug that was already on `94c8dd337`, which the Metal
+  run found: `test-backend-sched-host` freed the scheduler twice on a GPU
+  backend without a pinned host buffer type. The test now clears the pointer
+  after the free.
+- The other conflicts were lists both sides added to (tests, metrics, the
+  fallback table, `llama_model_has_encoder`); the port keeps both.
+- #33007 is an internal custom op upstream. `core/0044` keeps a split with a
+  custom op out of the host gate, but CUDA runs `ggml_internal_top_k_rows`
+  itself, so the selection stays in the GPU split, where the old
+  `GGML_OP_TOP_K_ROWS` ran. `LLAMA_KV_ROWS_DISABLE=1`, which
+  `bin/qwen-mtp-cpu.sh` sets for the CPU readers, works as before.
+- `tools/export-cpu-patches.sh` wrote `cpu/` with
+  `-o 'I1=sigmoid|dsv4_hc_pre' -o 'P1=PTQ1_0' -o 'Q1=top-k|argsort'` and
+  checked every combination of the optional sets. Q1 applies as it is.
+  P1/0001 keeps its author (bri-prism) in its `From:` line by hand.
+- Checks, none on a CUDA card. The last change, a test comment in
+  `core/0012`, came after them.
+  - CPU on an M2, core with I1 and Q1: `test-backend-ops -b CPU -o
+    FLASH_ATTN_EXT` 6419/6419, the 2 new mixed K/V cases
+    included.
+  - CPU on a Zen 3, core with I1 and Q1, one revision earlier (before the
+    mixed K/V cases and the `common.h` helper of `core/0012`): every x86
+    variant compiles; the full `test-backend-ops -b CPU` passes
+    (28980/28980), as do `test-backend-sched-gate`, `test-spec-pick` and the
+    CPU case of `test-backend-stats`. `test-backend-sched` and `-sched-host`
+    need a GPU and skip.
+  - CUDA 12.8 for sm_86, core with I1, P1 and Q1, one revision earlier (this
+    one changes only CPU code and a test), from a clean build dir: all of
+    ggml-cuda, `llama-server` and the tests the series adds or changes compile
+    and link. One warning: the deprecated `ggml_flash_attn_ext_add_sinks`
+    call in `core/0015`'s test, the same on `94c8dd337`.
+  - HIP for gfx1030 (ROCm 7.2.4), the same tree: ggml-hip, `llama-server`,
+    `test-backend-ops`, sched-host and stats compile and link, with the same
+    warning.
+  - Metal on an M2, core, two revisions earlier (they differ only in CPU code
+    and tests): build, the Metal `test-backend-ops` cases of the ported ops,
+    the sched-host, sched-gate and stats tests, and a run through the router.
+    On this revision, with I1 and Q1, `test-backend-ops -b MTL0 -o
+    FLASH_ATTN_EXT -p n_kv_max=512` passes (31/31).
 
 ### Moved to 94c8dd337
 
@@ -378,10 +478,9 @@ and 12.2% on tg128, so a smaller single-run change is not a result.
 | `core/0046` | | The AVX-512 Q8_0 multi-column dot (0018) puts two expert rows in one 512-bit register, so 4 tokens of one expert also use port 5. | koishi gpu backend, 4 alternating rounds, greedy: generate code 30.93-31.15 to 33.60-34.02 tok/s, prose 27.46-27.69 to 29.88-30.11 (+8.7 to +8.8%); prompt unchanged. CPU-only verify step: no change (the union there is larger and bandwidth-bound) | bit-exact (108.8M outputs, 1-16 tokens, fused and lone MUL_MAT_ID); PPL identical |
 | `core/0047` | | DFlash2 picks each drafted token from its 16 candidates with a copy of the target's sampler chain, as the MTP draft does (core/0031-0035). The copy draws the same Gumbel noise as the verify row, so a draft matches the target's pick whenever that pick is a candidate. Upstream's default greedy pick and its probabilistic pick (#30663) draw no such noise. | koishi gpu0_0, rel8, DFlash2 n-max 3, production sampling at temperature 1, depth-bench in 2 windows each: acceptance 36%/37% (probabilistic) to 36%/43% at 64k/127k, the same as its own temperature 0 (39%/42%); 127k 25.7 to 27.8 tok/s, 64k unchanged. MTP in the same windows: 29.1/30.4 and 29.0/30.6 | lossless: the target still samples every token; `tests/test-spec-pick.cpp` |
 | `core/0048` | | Upstream #33537 (author LLLeix): the DFlash draft graph computes only the output rows it uses, so the reserved buffer is smaller. | koishi gpu0_0, ctx 230000, DFlash2 n-max 3: 424 MiB more VRAM free after a generate (1905 against 1481) | lossless: greedy text equal to rel8 on 4 prompts, same draft counts |
-| `core/0049` | | Upstream #33007 (author Aman Gupta): QSA attends to its selection through K/V row lists. It turns the row lists on for every 1-slot backend. `LLAMA_KV_ROWS_DISABLE=1` turns them off and gives back rel8's graph. | koishi gpu0_0: 230 MiB more VRAM free, so ctx 262144 fits with 1141 MiB free; generate ms/step unchanged at 64k/127k. CPU readers: cold read of 14.7k tokens -5.1% (44.46 to 42.18 tok/s); with `LLAMA_KV_ROWS_DISABLE=1` the loss is gone; reader generate unchanged | KLD 0.011, same top token 96.1%, PPL ratio 1.0014 ± 0.0010 at 32768 x 2 |
-| `core/0050` | | DFlash fills its draft cache up to the target's position with zero features. An M-RoPE image moves the target's position on by its span, and #28587 skips the image in the draft, so the next batch failed with `failed to process speculative batch` (upstream issue #27408; PR #30220 closed unreviewed). A draft state restored behind the target left the same hole, and every later turn of that conversation failed. | koishi: an image request on a CPU test server with DFlash2: HTTP 500 before, 200 after, with drafts accepted on both turns (35/79, 43/57). No change on text: the fill runs only when there is a hole. |
-| `core/0051` | | `test-cpu-moe-ffn` checks the fused CPU MoE FFN (core/0029, 0030) against the same ops one by one. It runs the expert shapes of Qwen4-35B-A3B and Qwen3.8-Flash-Next at Q8_0, every token count below 64 routed rows, on 1, 4 and 13 threads. | | tests only |
-| `core/0052` | | Each thread of the fused MoE op quantizes all of the op's input into its own copy. Before, the threads split the quantization and then every thread read all of it, so threads on both sockets wrote each cache line. | from the commit message, not measured here: koishi, 4-token verify step, gpu backend layout, Qwen4-35B-A3B 37.69 / 37.45 to 30.03 / 30.07 ms (-20%), Qwen3.8-Flash-Next 68.01 / 67.65 to 62.23 / 62.21 ms (-8%); CPU only on one node, no change | bit-exact: Q8_0 quantizes each block on its own (`test-cpu-moe-ffn`) |
+| `core/0049` | | DFlash fills its draft cache up to the target's position with zero features. An M-RoPE image moves the target's position on by its span, and #28587 skips the image in the draft, so the next batch failed with `failed to process speculative batch` (upstream issue #27408; PR #30220 closed unreviewed). A draft state restored behind the target left the same hole, and every later turn of that conversation failed. | koishi: an image request on a CPU test server with DFlash2: HTTP 500 before, 200 after, with drafts accepted on both turns (35/79, 43/57). No change on text: the fill runs only when there is a hole. |
+| `core/0050` | | `test-cpu-moe-ffn` checks the fused CPU MoE FFN (core/0029, 0030) against the same ops one by one. It runs the expert shapes of Qwen4-35B-A3B and Qwen3.8-Flash-Next at Q8_0, every token count below 64 routed rows, on 1, 4 and 13 threads. | | tests only |
+| `core/0051` | | Each thread of the fused MoE op quantizes all of the op's input into its own copy. Before, the threads split the quantization and then every thread read all of it, so threads on both sockets wrote each cache line. | from the commit message, not measured here: koishi, 4-token verify step, gpu backend layout, Qwen4-35B-A3B 37.69 / 37.45 to 30.03 / 30.07 ms (-20%), Qwen3.8-Flash-Next 68.01 / 67.65 to 62.23 / 62.21 ms (-8%); CPU only on one node, no change | bit-exact: Q8_0 quantizes each block on its own (`test-cpu-moe-ffn`) |
 | `optional/I1/0001, 0002` | I1 | A SIMD sigmoid, which the gated `dsv4_hc_pre` now uses row by row. | *paired* on stack2: pp512 +2.4%, 8k prefill +1.7% | at most 1.2e-7 per op. KLD 0.020, same top token 96.0%, PPL ratio 0.9972 ± 0.0037 at 512 |
 | `optional/Q1/0001, 0002` | Q1 | `ggml_argsort_top_k` passes k as a hint, and the CPU kernel sorts only the top k of a row. The MoE router sorted 512 ids to read 10. | *paired* on stack2: generate +0.9 to +3.2%, tg128 +1.3% | bit-exact (1047 cases). KLD 0.002, same top token 99.5%, PPL ratio 0.9984 ± 0.0015 at 512 |
 
