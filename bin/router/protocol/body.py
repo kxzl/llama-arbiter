@@ -507,8 +507,8 @@ def read_only(body):
     return fields
 
 
-def asked_model(body, names):
-    """The `model` a request names when it is one of `names`, else None. Most
+def asked_role(body, names):
+    """The role id (`model`) a request names when it is one of `names`, else None. Most
     bodies are megabytes, so a body that does not even contain a name is
     never parsed."""
     if not names or not isinstance(body, (bytes, bytearray)):

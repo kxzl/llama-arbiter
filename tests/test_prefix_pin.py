@@ -391,21 +391,21 @@ class ARoleIdNoBackendAnswersTo(e2e.EndToEnd):
 class TheBodyHelpers(unittest.TestCase):
     def test_a_body_without_a_role_name_is_not_parsed(self):
         body = json.dumps({"model": "gpt", "messages": []}).encode()
-        self.assertIsNone(router.asked_model(body, ("heavy",)))
+        self.assertIsNone(router.asked_role(body, ("heavy",)))
 
     def test_a_body_that_only_holds_encoder_or_decoder_is_not_parsed(self):
         body = json.dumps({"model": "gpt", "messages": [{"role": "user", "content": "the encoder and the decoder"}]}).encode()
-        self.assertIsNone(router.asked_model(body, ("coder",)))
+        self.assertIsNone(router.asked_role(body, ("coder",)))
         with unittest.mock.patch("json.loads", side_effect=AssertionError("parsed")):
-            self.assertIsNone(router.asked_model(body, ("coder",)))
+            self.assertIsNone(router.asked_role(body, ("coder",)))
 
     def test_the_model_field_decides_not_a_mention_in_the_text(self):
         body = json.dumps({"model": "qwen",
                            "messages": [{"role": "user",
                                          "content": "heavy"}]}).encode()
-        self.assertIsNone(router.asked_model(body, ("heavy", "coder")))
+        self.assertIsNone(router.asked_role(body, ("heavy", "coder")))
         body = json.dumps({"model": "heavy", "messages": []}).encode()
-        self.assertEqual(router.asked_model(body, ("heavy", "coder")), "heavy")
+        self.assertEqual(router.asked_role(body, ("heavy", "coder")), "heavy")
 
     def test_a_marker_that_is_not_found_gives_no_cut(self):
         self.assertIsNone(router.marker_cut(system_of(), ("<nothing>",), 2000))
