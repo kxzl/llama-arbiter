@@ -152,7 +152,9 @@ def read_info(profile=None):
         raise Refused("no backend rows in BACKENDS")
     info["run"] = Path(info["RUN"])
     info["blocks"] = Path(info["BLOCK_DIR"]) if info.get("BLOCK_DIR") else info["run"] / "blocks"
-    info["aliases"] = [a for a in info["ALIAS"].split(",") if a]
+    # A row names its own aliases (every row needs ALIAS) and wins over a profile.
+    row_alias = next((w[6:] for w in info["rows"][0][3].split() if w.startswith("ALIAS=")), None)
+    info["aliases"] = [a for a in (row_alias if row_alias is not None else info["ALIAS"]).split(",") if a]
     return info
 
 
@@ -166,6 +168,8 @@ def command_lines(profile=None):
         env.update(ROOT=str(ROOT), LAUNCH_PRINT="1", PORT=port)
         if profile:
             env["ARBITER_PROFILE"] = profile
+        # BACKEND_ROW as start_backend hands it over: common.sh lets the row win over the config.
+        env["BACKEND_ROW"] = rest
         for word in rest.split():
             k, _, v = word.partition("=")
             env[k] = v

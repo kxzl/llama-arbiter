@@ -266,7 +266,7 @@ class Apply(SwitchTest):
         (self.root / "profiles/same.sh").write_text((self.root / "profiles/good.sh").read_text())
         # config.local.sh alone and profile 'same' build the same command line only if the
         # alias matches, so give the test config the profile's alias
-        (self.t / "config.sh").write_text((self.t / "config.sh").read_text() + "export ALIAS=coder,good\n"
+        (self.t / "config.sh").write_text((self.t / "config.sh").read_text().replace("qwen-mtp.sh\n", "qwen-mtp.sh ALIAS=coder,good\n") + ""
                                           "export MODEL_Q8=%s\nexport N_CPU_MOE=28 CTX=32768 DRAFT_MODE=none\n" % (self.t / "good.gguf"))
         code, out = self.switch("same", "--apply")
         self.assertEqual(code, 0, out)
@@ -506,7 +506,7 @@ class Hardening(SwitchTest):
     def test_s10_prod_running_something_else_forces_a_restart(self):
         (self.root / "profile.active").unlink()
         (self.root / "profiles/same.sh").write_text((self.root / "profiles/good.sh").read_text())
-        (self.t / "config.sh").write_text((self.t / "config.sh").read_text() + "export ALIAS=coder,good\n"
+        (self.t / "config.sh").write_text((self.t / "config.sh").read_text().replace("qwen-mtp.sh\n", "qwen-mtp.sh ALIAS=coder,good\n") + ""
                                           "export MODEL_Q8=%s\nexport N_CPU_MOE=28 CTX=32768 DRAFT_MODE=none\n" % (self.t / "good.gguf"))
         running = self.t / "running.json"
         running.write_text(json.dumps([[str(self.server_bin), "--model", "/some/other.gguf", "--ctx-size", "999"]]))
