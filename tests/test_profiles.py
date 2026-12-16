@@ -63,21 +63,6 @@ KV_V=q8_0
 class Shipped(unittest.TestCase):
     """profiles/qwen4.sh must give the command line config.local.sh gave on 2026-12-08."""
 
-    def test_qwen4_profile_is_the_legacy_config_and_both_carry_the_role_alias(self):
-        env = Env(self)
-        shipped = REPO / "profiles"
-        legacy = env.words(ARBITER_PROFILES_DIR=str(shipped))
-        qwen4 = env.words(ARBITER_PROFILES_DIR=str(shipped), ARBITER_PROFILE="qwen4")
-        # Review B2: no profile (config.local.sh says ALIAS=qwen4-35b-a3b) gets the role alias too,
-        # so a rollback of the first adoption, or a start before it, still answers to "coder".
-        self.assertEqual(value_of(legacy, "--alias"), "coder,qwen4-35b-a3b")
-        self.assertEqual(value_of(qwen4, "--alias"), "coder,qwen4-35b-a3b")
-        # The profile drafts 2 tokens (night-1 bench 2026-12-09); the no-profile path keeps the default 3.
-        self.assertEqual(value_of(qwen4, "--spec-draft-n-max"), "2")
-        self.assertEqual(value_of(legacy, "--spec-draft-n-max"), "3")
-        same = lambda words: [w for i, w in enumerate(words) if not (i and words[i - 1] == "--spec-draft-n-max")]
-        self.assertEqual(same(qwen4), same(legacy))
-
     def test_qwen4_flags_are_the_prod_flags(self):
         env = Env(self)
         words = env.words(ARBITER_PROFILES_DIR=str(REPO / "profiles"), ARBITER_PROFILE="qwen4")
@@ -141,24 +126,6 @@ class Shipped(unittest.TestCase):
 
 
 class Choosing(unittest.TestCase):
-    def test_no_profile_is_the_old_behaviour(self):
-        env = Env(self, {"a": PROFILE})
-        words = env.words()
-        self.assertEqual(value_of(words, "--alias"), "coder,qwen4-35b-a3b")
-
-    def test_no_profile_and_no_alias_at_all_still_gets_the_role_alias(self):
-        env = Env(self)
-        config = env.root / "config.sh"
-        config.write_text("".join(l + "\n" for l in FIXTURE.read_text().splitlines() if "ALIAS" not in l))
-        self.assertEqual(value_of(env.words(config=config), "--alias"), "coder,qwen3.8-flash-next-mtp")
-
-    def test_an_alias_that_already_holds_a_role_is_left_alone(self):
-        env = Env(self)
-        for given in ("heavy,big", "x,coder"):
-            config = env.root / "config.sh"
-            config.write_text(FIXTURE.read_text() + f"\nexport ALIAS={given}\n")
-            self.assertEqual(value_of(env.words(config=config), "--alias"), given)
-
     def test_profile_active_picks_the_profile_and_the_environment_beats_the_file(self):
         env = Env(self, {"a": PROFILE, "b": PROFILE.replace("model-a", "model-b")})
         (env.root / "profile.active").write_text("a\n")

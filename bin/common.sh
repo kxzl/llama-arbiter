@@ -45,6 +45,8 @@ done
 # itself, so one from the shell or the config changes no backend: a shell
 # may export TEMP for its temporary files.
 unset MODEL ALIAS SLOT_DIR TEMP TOP_P TOP_K MIN_P
+# A profile names the alias of its model (profile_apply keeps it apart), and a row still wins.
+[[ -n ${_ARB_PROFILE_ALIAS:-} ]] && ALIAS=$_ARB_PROFILE_ALIAS
 
 for word in ${BACKEND_ROW:-}; do
   export "${word?}"

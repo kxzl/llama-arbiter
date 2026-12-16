@@ -68,8 +68,10 @@ profile_apply() {
     done
   ) || { echo "${0##*/}: profile '$name' failed to load" >&2; return 1; }
   for v in "${PROFILE_VARS[@]}"; do unset "$v"; done
-  unset PROFILE_DESC PROFILE_READY
+  unset PROFILE_DESC PROFILE_READY _ARB_PROFILE_ALIAS
   eval "$dump"
+  # common.sh unsets ALIAS after the config (a row names its own); the profile's one is put back.
+  [[ -n ${ALIAS+x} ]] && _ARB_PROFILE_ALIAS=$ALIAS
   for i in "${!_ARB_CALLER_NAMES[@]}"; do
     printf -v "${_ARB_CALLER_NAMES[$i]}" '%s' "${_ARB_CALLER_VALUES[$i]}"
   done

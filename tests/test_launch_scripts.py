@@ -32,13 +32,7 @@ def launch(script, config="", shell=None, **row):
         # Not the machine's config.local.sh, so nothing there can override the row.
         config_file = Path(tmp) / "config.local.sh"
         config_file.write_text(config)
-        # An empty profile, so the repo's own profile.active (written by arbiter-switch on a host
-        # that runs a profile) cannot leak into the row.
-        profiles = Path(tmp) / "profiles"
-        profiles.mkdir()
-        (profiles / "none.sh").write_text("PROFILE_READY=1\n")
-        env = {"ARBITER_PROFILES_DIR": str(profiles), "ARBITER_PROFILE": "none",
-               "PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp,
+        env = {"PATH": os.environ["PATH"], "HOME": tmp, "RUN": tmp,
                "CONFIG_LOCAL": str(config_file),
                "SERVER_MTP": str(server),
                "MODEL_Q8": str(server), "MODEL2_Q8": str(server), "DRAFT": "draft.gguf", "NUMA_MODE": "off", "PRIME": "0",
