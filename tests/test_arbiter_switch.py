@@ -147,7 +147,8 @@ class SwitchTest(unittest.TestCase):
 
         (t / "config.sh").write_text(
             f"export RUN={self.run_dir}\nexport SERVER_MTP={self.server_bin}\nexport ROUTER_PORT=1\n"
-            f"export THREADS=2 NUMA_MODE=off VISION=0\nBACKENDS='\nsolo {self.srv.server_address[1]} qwen-mtp.sh\n'\n")
+            f"export THREADS=2 NUMA_MODE=off VISION=0\nexport ROUTER_BACKENDS={t / 'backends.json'}\n")
+        self.set_row_model(None)
         systemctl = t / "systemctl"
         systemctl.write_text(FAKE_SYSTEMCTL)
         systemctl.chmod(0o755)
@@ -163,6 +164,14 @@ class SwitchTest(unittest.TestCase):
                     "ARBITER_MIN_FREE_GB": "0", "ARBITER_NIGHT_MARK": str(t / "prod-stopped"),
                     "ARBITER_LEGACY_PROFILE": "good", "ARBITER_HEAVY_PROFILE": "heavy-one", "ARBITER_GUARD_UNIT": "llm-guard.service"}
         self.env.pop("ARBITER_PROFILE", None)
+
+    def set_row_model(self, model):
+        """The one backend row of the table, with the model it serves (a row names one model)."""
+        row = {"name": "solo", "url": self.url, "pref": 0, "prefill": True, "generate": True, "node": 0,
+               "launch": "qwen-mtp.sh"}
+        if model:
+            row["model"] = model
+        (self.t / "backends.json").write_text(json.dumps([row]))
 
     def make_profile(self, name, role, ready=1, model=None, moe=28, ctx=32768):
         m = model or str(self.t / f"{name}.gguf")
@@ -266,7 +275,8 @@ class Apply(SwitchTest):
         (self.root / "profiles/same.sh").write_text((self.root / "profiles/good.sh").read_text())
         # config.local.sh alone and profile 'same' build the same command line only if the
         # alias matches, so give the test config the profile's alias
-        (self.t / "config.sh").write_text((self.t / "config.sh").read_text().replace("qwen-mtp.sh\n", "qwen-mtp.sh ALIAS=coder,good\n") + ""
+        self.set_row_model("good")
+        (self.t / "config.sh").write_text((self.t / "config.sh").read_text() +
                                           "export MODEL_Q8=%s\nexport N_CPU_MOE=28 CTX=32768 DRAFT_MODE=none\n" % (self.t / "good.gguf"))
         code, out = self.switch("same", "--apply")
         self.assertEqual(code, 0, out)
@@ -506,7 +516,8 @@ class Hardening(SwitchTest):
     def test_s10_prod_running_something_else_forces_a_restart(self):
         (self.root / "profile.active").unlink()
         (self.root / "profiles/same.sh").write_text((self.root / "profiles/good.sh").read_text())
-        (self.t / "config.sh").write_text((self.t / "config.sh").read_text().replace("qwen-mtp.sh\n", "qwen-mtp.sh ALIAS=coder,good\n") + ""
+        self.set_row_model("good")
+        (self.t / "config.sh").write_text((self.t / "config.sh").read_text() +
                                           "export MODEL_Q8=%s\nexport N_CPU_MOE=28 CTX=32768 DRAFT_MODE=none\n" % (self.t / "good.gguf"))
         running = self.t / "running.json"
         running.write_text(json.dumps([[str(self.server_bin), "--model", "/some/other.gguf", "--ctx-size", "999"]]))

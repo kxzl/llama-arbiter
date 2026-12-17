@@ -149,7 +149,7 @@ def read_info(profile=None):
         else:
             info[key] = value
     if not info["rows"]:
-        raise Refused("no backend rows in BACKENDS")
+        raise Refused("no backend row with a launch in the ROUTER_BACKENDS table")
     info["run"] = Path(info["RUN"])
     info["blocks"] = Path(info["BLOCK_DIR"]) if info.get("BLOCK_DIR") else info["run"] / "blocks"
     # A row names its own aliases (every row needs ALIAS) and wins over a profile.
