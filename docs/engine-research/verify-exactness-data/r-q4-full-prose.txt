@@ -1,0 +1,39 @@
+INFO tag=q4-full-prose model=models/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf tokens_in_text=270 P=96 N=48 V=248320 threads=6 fa=-1 kv=f16
+INFO plain decode 5.50 s for 48 tokens (8.72 tok/s), state bytes full=68621964 partial=66159348
+RESULT q4-full-prose control prefill_state_bitwise_equal=1
+RESULT q4-full-prose M=1 plain-rerun rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-full-prose M=2 blk-all  rows=48 bitwise_equal=0 (0.0%) argmax_agree=47/48 max_abs_diff=1.89694 mean_max_abs_diff=0.894502 min_gap_at_flip=0.1053
+RESULT q4-full-prose M=2 blk-row0 rows=24 bitwise_equal=0 (0.0%) argmax_agree=23/24 max_abs_diff=1.42033 mean_max_abs_diff=0.79644 min_gap_at_flip=0.1053
+RESULT q4-full-prose M=2 blk-row>0 rows=24 bitwise_equal=0 (0.0%) argmax_agree=24/24 max_abs_diff=1.89694 mean_max_abs_diff=0.992565
+RESULT q4-full-prose M=2 state-after-block blocks=24 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.598366 partial=0.625963
+RESULT q4-full-prose M=3 blk-all  rows=48 bitwise_equal=0 (0.0%) argmax_agree=43/48 max_abs_diff=1.72194 mean_max_abs_diff=0.884108 min_gap_at_flip=0.0558
+RESULT q4-full-prose M=3 blk-row0 rows=16 bitwise_equal=0 (0.0%) argmax_agree=15/16 max_abs_diff=1.72194 mean_max_abs_diff=0.671109 min_gap_at_flip=0.0686
+RESULT q4-full-prose M=3 blk-row>0 rows=32 bitwise_equal=0 (0.0%) argmax_agree=28/32 max_abs_diff=1.61975 mean_max_abs_diff=0.990608 min_gap_at_flip=0.0558
+RESULT q4-full-prose M=3 state-after-block blocks=16 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.628577 partial=0.657514
+RESULT q4-full-prose M=4 blk-all  rows=48 bitwise_equal=0 (0.0%) argmax_agree=45/48 max_abs_diff=1.55129 mean_max_abs_diff=0.883657 min_gap_at_flip=0.0558
+RESULT q4-full-prose M=4 blk-row0 rows=12 bitwise_equal=0 (0.0%) argmax_agree=12/12 max_abs_diff=1.40417 mean_max_abs_diff=0.812474
+RESULT q4-full-prose M=4 blk-row>0 rows=36 bitwise_equal=0 (0.0%) argmax_agree=33/36 max_abs_diff=1.55129 mean_max_abs_diff=0.907384 min_gap_at_flip=0.0558
+RESULT q4-full-prose M=4 state-after-block blocks=12 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.643775 partial=0.673277
+RESULT q4-full-prose M=5 blk-all  rows=45 bitwise_equal=0 (0.0%) argmax_agree=41/45 max_abs_diff=1.63254 mean_max_abs_diff=0.922758 min_gap_at_flip=0.0686
+RESULT q4-full-prose M=5 blk-row0 rows=9 bitwise_equal=0 (0.0%) argmax_agree=9/9 max_abs_diff=1.44778 mean_max_abs_diff=0.945708
+RESULT q4-full-prose M=5 blk-row>0 rows=36 bitwise_equal=0 (0.0%) argmax_agree=32/36 max_abs_diff=1.63254 mean_max_abs_diff=0.917021 min_gap_at_flip=0.0686
+RESULT q4-full-prose M=5 state-after-block blocks=9 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.659118 partial=0.688846
+RESULT q4-full-prose M=8 blk-all  rows=48 bitwise_equal=0 (0.0%) argmax_agree=41/48 max_abs_diff=2.7317 mean_max_abs_diff=1.07258 min_gap_at_flip=0.0558
+RESULT q4-full-prose M=8 blk-row0 rows=6 bitwise_equal=0 (0.0%) argmax_agree=6/6 max_abs_diff=1.49128 mean_max_abs_diff=0.926717
+RESULT q4-full-prose M=8 blk-row>0 rows=42 bitwise_equal=0 (0.0%) argmax_agree=35/42 max_abs_diff=2.7317 mean_max_abs_diff=1.09341 min_gap_at_flip=0.0558
+RESULT q4-full-prose M=8 state-after-block blocks=6 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.681159 partial=0.711980
+RESULT q4-full-prose M=16 blk-all  rows=48 bitwise_equal=0 (0.0%) argmax_agree=44/48 max_abs_diff=2.77342 mean_max_abs_diff=1.02697 min_gap_at_flip=0.0558
+RESULT q4-full-prose M=16 blk-row0 rows=3 bitwise_equal=0 (0.0%) argmax_agree=3/3 max_abs_diff=0.782148 mean_max_abs_diff=0.599911
+RESULT q4-full-prose M=16 blk-row>0 rows=45 bitwise_equal=0 (0.0%) argmax_agree=41/45 max_abs_diff=2.77342 mean_max_abs_diff=1.05545 min_gap_at_flip=0.0558
+RESULT q4-full-prose M=16 state-after-block blocks=3 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.687457 partial=0.717840
+RESULT q4-full-prose M=2 drift    rows=48 bitwise_equal=0 (0.0%) argmax_agree=44/48 max_abs_diff=2.00944 mean_max_abs_diff=1.17211 min_gap_at_flip=0.0411
+RESULT q4-full-prose M=2 drift-final-state full_bytes_differing=0.698194 partial_bytes_differing=0.725592
+RESULT q4-full-prose M=3 drift    rows=48 bitwise_equal=0 (0.0%) argmax_agree=43/48 max_abs_diff=1.94729 mean_max_abs_diff=1.20411 min_gap_at_flip=0.0411
+RESULT q4-full-prose M=3 drift-final-state full_bytes_differing=0.697502 partial_bytes_differing=0.724911
+RESULT q4-full-prose M=4 drift    rows=48 bitwise_equal=0 (0.0%) argmax_agree=43/48 max_abs_diff=1.95107 mean_max_abs_diff=1.09853 min_gap_at_flip=0.0287
+RESULT q4-full-prose M=4 drift-final-state full_bytes_differing=0.698185 partial_bytes_differing=0.725641
+RESULT q4-full-prose M=5 drift    rows=45 bitwise_equal=0 (0.0%) argmax_agree=42/45 max_abs_diff=2.2486 mean_max_abs_diff=1.08764 min_gap_at_flip=0.0287
+RESULT q4-full-prose M=8 drift    rows=48 bitwise_equal=0 (0.0%) argmax_agree=45/48 max_abs_diff=2.52749 mean_max_abs_diff=1.09507 min_gap_at_flip=0.0287
+RESULT q4-full-prose M=8 drift-final-state full_bytes_differing=0.703689 partial_bytes_differing=0.731678
+RESULT q4-full-prose M=16 drift    rows=48 bitwise_equal=0 (0.0%) argmax_agree=45/48 max_abs_diff=2.5547 mean_max_abs_diff=1.03917 min_gap_at_flip=0.0558
+RESULT q4-full-prose M=16 drift-final-state full_bytes_differing=0.703680 partial_bytes_differing=0.731720

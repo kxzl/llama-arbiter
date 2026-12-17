@@ -1,0 +1,59 @@
+OPS j=0 M=1 captured_nodes=2928 logits_equal_with_and_without_callback=1
+OPS j=0 M=2 nodes=2928 compared=2866 skipped(shape/name mismatch)=62 row0_differing=2577 row0_culprit(inputs equal, output differs)=2 first_row0_diff=hc_mixed-0 (DSV4_HC_PRE)
+OPS   j=0 M=2 hc_mixed                     op=DSV4_HC_PRE    instances=80 row0_differs=80 culprit_row0=2 any_row_differs=80 max_abs_row0=0.347
+OPS j=0 M=4 nodes=2928 compared=2776 skipped(shape/name mismatch)=152 row0_differing=2584 row0_culprit(inputs equal, output differs)=13 first_row0_diff=node_3 (GET_ROWS)
+OPS   j=0 M=4 node_3                       op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=0.0472
+OPS   j=0 M=4 hc_mixed                     op=DSV4_HC_PRE    instances=80 row0_differs=80 culprit_row0=2 any_row_differs=80 max_abs_row0=0.188
+OPS   j=0 M=4 node_520                     op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.51
+OPS   j=0 M=4 node_1052                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.48
+OPS   j=0 M=4 node_1584                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.38
+OPS   j=0 M=4 node_2116                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.24
+OPS   j=0 M=4 node_2648                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.86
+OPS   j=0 M=4 node_3180                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=5.19
+OPS   j=0 M=4 node_3712                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.16
+OPS   j=0 M=4 node_4244                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.46
+OPS   j=0 M=4 node_4776                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.76
+OPS   j=0 M=4 node_5308                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.22
+OPS j=0 M=8 nodes=2928 compared=2776 skipped(shape/name mismatch)=152 row0_differing=2643 row0_culprit(inputs equal, output differs)=12 first_row0_diff=node_3 (GET_ROWS)
+OPS   j=0 M=8 node_3                       op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=0.0845
+OPS   j=0 M=8 linear_attn_qkvz             op=MUL_MAT        instances=30 row0_differs=30 culprit_row0=1 any_row_differs=30 max_abs_row0=0.342
+OPS   j=0 M=8 node_520                     op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.74
+OPS   j=0 M=8 node_1052                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.95
+OPS   j=0 M=8 node_1584                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.74
+OPS   j=0 M=8 node_2116                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.61
+OPS   j=0 M=8 node_2648                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.89
+OPS   j=0 M=8 node_3180                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=5.34
+OPS   j=0 M=8 node_3712                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.16
+OPS   j=0 M=8 node_4244                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.98
+OPS   j=0 M=8 node_4776                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.31
+OPS   j=0 M=8 node_5308                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.43
+OPS j=24 M=1 captured_nodes=2928 logits_equal_with_and_without_callback=1
+OPS j=24 M=2 nodes=2928 compared=2866 skipped(shape/name mismatch)=62 row0_differing=2396 row0_culprit(inputs equal, output differs)=2 first_row0_diff=hc_mixed-0 (DSV4_HC_PRE)
+OPS   j=24 M=2 hc_mixed                     op=DSV4_HC_PRE    instances=80 row0_differs=80 culprit_row0=2 any_row_differs=80 max_abs_row0=0.18
+OPS j=24 M=4 nodes=2928 compared=2776 skipped(shape/name mismatch)=152 row0_differing=2408 row0_culprit(inputs equal, output differs)=13 first_row0_diff=node_3 (GET_ROWS)
+OPS   j=24 M=4 node_3                       op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=0.0517
+OPS   j=24 M=4 hc_mixed                     op=DSV4_HC_PRE    instances=80 row0_differs=80 culprit_row0=2 any_row_differs=80 max_abs_row0=0.18
+OPS   j=24 M=4 node_520                     op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.52
+OPS   j=24 M=4 node_1052                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.27
+OPS   j=24 M=4 node_1584                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.36
+OPS   j=24 M=4 node_2116                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.46
+OPS   j=24 M=4 node_2648                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.78
+OPS   j=24 M=4 node_3180                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=5.77
+OPS   j=24 M=4 node_3712                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.48
+OPS   j=24 M=4 node_4244                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.44
+OPS   j=24 M=4 node_4776                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.31
+OPS   j=24 M=4 node_5308                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.92
+OPS j=24 M=8 nodes=2928 compared=2776 skipped(shape/name mismatch)=152 row0_differing=2443 row0_culprit(inputs equal, output differs)=13 first_row0_diff=node_3 (GET_ROWS)
+OPS   j=24 M=8 node_3                       op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=0.0816
+OPS   j=24 M=8 linear_attn_qkvz             op=MUL_MAT        instances=30 row0_differs=30 culprit_row0=1 any_row_differs=30 max_abs_row0=0.839
+OPS   j=24 M=8 ffn_moe_logits               op=MUL_MAT        instances=40 row0_differs=40 culprit_row0=1 any_row_differs=40 max_abs_row0=0.169
+OPS   j=24 M=8 node_520                     op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.52
+OPS   j=24 M=8 node_1052                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.32
+OPS   j=24 M=8 node_1584                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.51
+OPS   j=24 M=8 node_2116                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.48
+OPS   j=24 M=8 node_2648                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.78
+OPS   j=24 M=8 node_3180                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=5.8
+OPS   j=24 M=8 node_3712                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.91
+OPS   j=24 M=8 node_4244                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.43
+OPS   j=24 M=8 node_4776                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=4.45
+OPS   j=24 M=8 node_5308                    op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=3.96

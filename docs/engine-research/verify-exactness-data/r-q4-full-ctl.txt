@@ -1,0 +1,17 @@
+INFO tag=q4-full-ctl model=models/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf tokens_in_text=270 P=96 N=16 V=248320 threads=6 fa=-1 kv=f16
+INFO plain decode 1.81 s for 16 tokens (8.85 tok/s), state bytes full=68621964 partial=66159348
+RESULT q4-full-ctl control prefill_state_bitwise_equal=1
+RESULT q4-full-ctl M=1 plain-rerun rows=16 bitwise_equal=16 (100.0%) argmax_agree=16/16 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-full-ctl M=1 restored-M1 rows=16 bitwise_equal=16 (100.0%) argmax_agree=16/16 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-full-ctl M=2 blk-all  rows=16 bitwise_equal=0 (0.0%) argmax_agree=16/16 max_abs_diff=1.89694 mean_max_abs_diff=0.954819
+RESULT q4-full-ctl M=2 blk-row0 rows=8 bitwise_equal=0 (0.0%) argmax_agree=8/8 max_abs_diff=1.4051 mean_max_abs_diff=0.78202
+RESULT q4-full-ctl M=2 blk-row>0 rows=8 bitwise_equal=0 (0.0%) argmax_agree=8/8 max_abs_diff=1.89694 mean_max_abs_diff=1.12762
+RESULT q4-full-ctl M=2 state-after-block blocks=8 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.613899 partial=0.638437
+RESULT q4-full-ctl M=4 blk-all  rows=16 bitwise_equal=0 (0.0%) argmax_agree=15/16 max_abs_diff=1.5303 mean_max_abs_diff=0.91967 min_gap_at_flip=0.0558
+RESULT q4-full-ctl M=4 blk-row0 rows=4 bitwise_equal=0 (0.0%) argmax_agree=4/4 max_abs_diff=0.903419 mean_max_abs_diff=0.741399
+RESULT q4-full-ctl M=4 blk-row>0 rows=12 bitwise_equal=0 (0.0%) argmax_agree=11/12 max_abs_diff=1.5303 mean_max_abs_diff=0.979094 min_gap_at_flip=0.0558
+RESULT q4-full-ctl M=4 state-after-block blocks=4 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.660799 partial=0.687031
+RESULT q4-full-ctl M=2 drift    rows=16 bitwise_equal=0 (0.0%) argmax_agree=15/16 max_abs_diff=1.67502 mean_max_abs_diff=1.12958 min_gap_at_flip=0.2120
+RESULT q4-full-ctl M=2 drift-final-state full_bytes_differing=0.698493 partial_bytes_differing=0.724957
+RESULT q4-full-ctl M=4 drift    rows=16 bitwise_equal=0 (0.0%) argmax_agree=14/16 max_abs_diff=1.70513 mean_max_abs_diff=1.07429 min_gap_at_flip=0.0558
+RESULT q4-full-ctl M=4 drift-final-state full_bytes_differing=0.699551 partial_bytes_differing=0.726065

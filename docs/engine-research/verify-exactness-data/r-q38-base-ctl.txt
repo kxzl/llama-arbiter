@@ -1,0 +1,23 @@
+INFO tag=q38-base-ctl model=models/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf tokens_in_text=270 P=96 N=24 V=248320 threads=6 fa=-1 kv=f16
+INFO plain decode 11.28 s for 24 tokens (2.13 tok/s), state bytes full=163188532 partial=156894364
+RESULT q38-base-ctl control prefill_state_bitwise_equal=1
+RESULT q38-base-ctl M=1 plain-rerun rows=24 bitwise_equal=24 (100.0%) argmax_agree=24/24 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q38-base-ctl M=1 restored-M1 rows=24 bitwise_equal=24 (100.0%) argmax_agree=24/24 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q38-base-ctl M=2 blk-all  rows=24 bitwise_equal=0 (0.0%) argmax_agree=24/24 max_abs_diff=0.549137 mean_max_abs_diff=0.386595
+RESULT q38-base-ctl M=2 blk-row0 rows=12 bitwise_equal=0 (0.0%) argmax_agree=12/12 max_abs_diff=0.425599 mean_max_abs_diff=0.374823
+RESULT q38-base-ctl M=2 blk-row>0 rows=12 bitwise_equal=0 (0.0%) argmax_agree=12/12 max_abs_diff=0.549137 mean_max_abs_diff=0.398368
+RESULT q38-base-ctl M=2 state-after-block blocks=12 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.615538 partial=0.643041
+RESULT q38-base-ctl M=4 blk-all  rows=24 bitwise_equal=0 (0.0%) argmax_agree=24/24 max_abs_diff=0.463273 mean_max_abs_diff=0.405331
+RESULT q38-base-ctl M=4 blk-row0 rows=6 bitwise_equal=0 (0.0%) argmax_agree=6/6 max_abs_diff=0.423713 mean_max_abs_diff=0.38584
+RESULT q38-base-ctl M=4 blk-row>0 rows=18 bitwise_equal=0 (0.0%) argmax_agree=18/18 max_abs_diff=0.463273 mean_max_abs_diff=0.411828
+RESULT q38-base-ctl M=4 state-after-block blocks=6 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.665568 partial=0.695080
+RESULT q38-base-ctl M=8 blk-all  rows=24 bitwise_equal=0 (0.0%) argmax_agree=24/24 max_abs_diff=0.497245 mean_max_abs_diff=0.411811
+RESULT q38-base-ctl M=8 blk-row0 rows=3 bitwise_equal=0 (0.0%) argmax_agree=3/3 max_abs_diff=0.444438 mean_max_abs_diff=0.401527
+RESULT q38-base-ctl M=8 blk-row>0 rows=21 bitwise_equal=0 (0.0%) argmax_agree=21/21 max_abs_diff=0.497245 mean_max_abs_diff=0.413281
+RESULT q38-base-ctl M=8 state-after-block blocks=3 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.688412 partial=0.718440
+RESULT q38-base-ctl M=2 drift    rows=24 bitwise_equal=0 (0.0%) argmax_agree=24/24 max_abs_diff=0.646164 mean_max_abs_diff=0.447792
+RESULT q38-base-ctl M=2 drift-final-state full_bytes_differing=0.705098 partial_bytes_differing=0.733806
+RESULT q38-base-ctl M=4 drift    rows=24 bitwise_equal=0 (0.0%) argmax_agree=24/24 max_abs_diff=0.557627 mean_max_abs_diff=0.437516
+RESULT q38-base-ctl M=4 drift-final-state full_bytes_differing=0.704841 partial_bytes_differing=0.733530
+RESULT q38-base-ctl M=8 drift    rows=24 bitwise_equal=0 (0.0%) argmax_agree=24/24 max_abs_diff=0.505482 mean_max_abs_diff=0.423876
+RESULT q38-base-ctl M=8 drift-final-state full_bytes_differing=0.704610 partial_bytes_differing=0.733289

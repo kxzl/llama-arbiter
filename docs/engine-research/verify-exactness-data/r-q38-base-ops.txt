@@ -1,0 +1,10 @@
+OPS j=0 M=1 captured_nodes=1977 logits_equal_with_and_without_callback=1
+OPS j=0 M=2 nodes=1977 compared=1881 skipped(shape/name mismatch)=96 row0_differing=1771 row0_culprit(inputs equal, output differs)=2 first_row0_diff=node_46 (MUL_MAT)
+OPS   j=0 M=2 node_46                      op=MUL_MAT        instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=1.91e-06
+OPS   j=0 M=2 node_52                      op=MUL_MAT        instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=1.43e-06
+OPS j=0 M=8 nodes=1977 compared=1881 skipped(shape/name mismatch)=96 row0_differing=1781 row0_culprit(inputs equal, output differs)=5 first_row0_diff=node_1 (GET_ROWS)
+OPS   j=0 M=8 node_1                       op=GET_ROWS       instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=1.7
+OPS   j=0 M=8 node_19                      op=MUL_MAT        instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=1.14e-05
+OPS   j=0 M=8 node_46                      op=MUL_MAT        instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=1.91e-06
+OPS   j=0 M=8 node_52                      op=MUL_MAT        instances=1 row0_differs=1 culprit_row0=1 any_row_differs=1 max_abs_row0=1.43e-06
+OPS   j=0 M=8 z                            op=MUL_MAT        instances=48 row0_differs=48 culprit_row0=1 any_row_differs=48 max_abs_row0=0.203

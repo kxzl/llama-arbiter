@@ -1,0 +1,11 @@
+INFO tag=q4-full-t1 model=models/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf tokens_in_text=270 P=96 N=16 V=248320 threads=1 fa=-1 kv=f16
+INFO plain decode 3.65 s for 16 tokens (4.39 tok/s), state bytes full=68621964 partial=66159348
+RESULT q4-full-t1 control prefill_state_bitwise_equal=1
+RESULT q4-full-t1 M=1 plain-rerun rows=16 bitwise_equal=16 (100.0%) argmax_agree=16/16 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-full-t1 M=1 restored-M1 rows=16 bitwise_equal=16 (100.0%) argmax_agree=16/16 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-full-t1 M=2 blk-all  rows=16 bitwise_equal=0 (0.0%) argmax_agree=14/16 max_abs_diff=1.67973 mean_max_abs_diff=0.949695 min_gap_at_flip=0.0558
+RESULT q4-full-t1 M=2 blk-row0 rows=8 bitwise_equal=0 (0.0%) argmax_agree=8/8 max_abs_diff=1.18945 mean_max_abs_diff=0.759844
+RESULT q4-full-t1 M=2 blk-row>0 rows=8 bitwise_equal=0 (0.0%) argmax_agree=6/8 max_abs_diff=1.67973 mean_max_abs_diff=1.13955 min_gap_at_flip=0.0558
+RESULT q4-full-t1 M=2 state-after-block blocks=8 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.609714 partial=0.634093
+RESULT q4-full-t1 M=2 drift    rows=16 bitwise_equal=0 (0.0%) argmax_agree=14/16 max_abs_diff=1.71927 mean_max_abs_diff=1.16021 min_gap_at_flip=0.0558
+RESULT q4-full-t1 M=2 drift-final-state full_bytes_differing=0.699902 partial_bytes_differing=0.726447

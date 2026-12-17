@@ -1,0 +1,23 @@
+INFO tag=q4-nollama-ctl model=models/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf tokens_in_text=270 P=96 N=32 V=248320 threads=6 fa=-1 kv=f16
+INFO plain decode 3.60 s for 32 tokens (8.88 tok/s), state bytes full=68621964 partial=66159348
+RESULT q4-nollama-ctl control prefill_state_bitwise_equal=1
+RESULT q4-nollama-ctl M=1 plain-rerun rows=32 bitwise_equal=32 (100.0%) argmax_agree=32/32 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=1 restored-M1 rows=32 bitwise_equal=32 (100.0%) argmax_agree=32/32 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=2 blk-all  rows=32 bitwise_equal=32 (100.0%) argmax_agree=32/32 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=2 blk-row0 rows=16 bitwise_equal=16 (100.0%) argmax_agree=16/16 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=2 blk-row>0 rows=16 bitwise_equal=16 (100.0%) argmax_agree=16/16 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=2 state-after-block blocks=16 full_state_bitwise_equal=16 partial(recurrent)_bitwise_equal=16 mean_frac_bytes_differing full=0.000000 partial=0.000000
+RESULT q4-nollama-ctl M=4 blk-all  rows=32 bitwise_equal=32 (100.0%) argmax_agree=32/32 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=4 blk-row0 rows=8 bitwise_equal=8 (100.0%) argmax_agree=8/8 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=4 blk-row>0 rows=24 bitwise_equal=24 (100.0%) argmax_agree=24/24 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=4 state-after-block blocks=8 full_state_bitwise_equal=8 partial(recurrent)_bitwise_equal=8 mean_frac_bytes_differing full=0.000000 partial=0.000000
+RESULT q4-nollama-ctl M=8 blk-all  rows=32 bitwise_equal=0 (0.0%) argmax_agree=29/32 max_abs_diff=2.08507 mean_max_abs_diff=1.05872 min_gap_at_flip=0.1352
+RESULT q4-nollama-ctl M=8 blk-row0 rows=4 bitwise_equal=0 (0.0%) argmax_agree=4/4 max_abs_diff=1.15377 mean_max_abs_diff=0.784319
+RESULT q4-nollama-ctl M=8 blk-row>0 rows=28 bitwise_equal=0 (0.0%) argmax_agree=25/28 max_abs_diff=2.08507 mean_max_abs_diff=1.09792 min_gap_at_flip=0.1352
+RESULT q4-nollama-ctl M=8 state-after-block blocks=4 full_state_bitwise_equal=0 partial(recurrent)_bitwise_equal=0 mean_frac_bytes_differing full=0.676702 partial=0.705425
+RESULT q4-nollama-ctl M=2 drift    rows=32 bitwise_equal=32 (100.0%) argmax_agree=32/32 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=2 drift-final-state full_bytes_differing=0.000000 partial_bytes_differing=0.000000
+RESULT q4-nollama-ctl M=4 drift    rows=32 bitwise_equal=32 (100.0%) argmax_agree=32/32 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q4-nollama-ctl M=4 drift-final-state full_bytes_differing=0.000000 partial_bytes_differing=0.000000
+RESULT q4-nollama-ctl M=8 drift    rows=32 bitwise_equal=0 (0.0%) argmax_agree=29/32 max_abs_diff=2.08507 mean_max_abs_diff=1.14561 min_gap_at_flip=0.0035
+RESULT q4-nollama-ctl M=8 drift-final-state full_bytes_differing=0.712427 partial_bytes_differing=0.740356

@@ -1,0 +1,39 @@
+INFO tag=q06b-full model=models/Qwen3-0.6B-Q8_0.gguf tokens_in_text=269 P=96 N=48 V=151936 threads=6 fa=-1 kv=f16
+INFO plain decode 1.20 s for 48 tokens (40.11 tok/s), state bytes full=11011904 partial=8
+RESULT q06b-full control prefill_state_bitwise_equal=1
+RESULT q06b-full M=1 plain-rerun rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=2 blk-all  rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=2 blk-row0 rows=24 bitwise_equal=24 (100.0%) argmax_agree=24/24 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=2 blk-row>0 rows=24 bitwise_equal=24 (100.0%) argmax_agree=24/24 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=2 state-after-block blocks=24 full_state_bitwise_equal=24 partial(recurrent)_bitwise_equal=24 mean_frac_bytes_differing full=0.000000 partial=0.000000
+RESULT q06b-full M=3 blk-all  rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=3 blk-row0 rows=16 bitwise_equal=16 (100.0%) argmax_agree=16/16 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=3 blk-row>0 rows=32 bitwise_equal=32 (100.0%) argmax_agree=32/32 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=3 state-after-block blocks=16 full_state_bitwise_equal=16 partial(recurrent)_bitwise_equal=16 mean_frac_bytes_differing full=0.000000 partial=0.000000
+RESULT q06b-full M=4 blk-all  rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=4 blk-row0 rows=12 bitwise_equal=12 (100.0%) argmax_agree=12/12 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=4 blk-row>0 rows=36 bitwise_equal=36 (100.0%) argmax_agree=36/36 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=4 state-after-block blocks=12 full_state_bitwise_equal=12 partial(recurrent)_bitwise_equal=12 mean_frac_bytes_differing full=0.000000 partial=0.000000
+RESULT q06b-full M=5 blk-all  rows=45 bitwise_equal=45 (100.0%) argmax_agree=45/45 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=5 blk-row0 rows=9 bitwise_equal=9 (100.0%) argmax_agree=9/9 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=5 blk-row>0 rows=36 bitwise_equal=36 (100.0%) argmax_agree=36/36 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=5 state-after-block blocks=9 full_state_bitwise_equal=9 partial(recurrent)_bitwise_equal=9 mean_frac_bytes_differing full=0.000000 partial=0.000000
+RESULT q06b-full M=8 blk-all  rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=8 blk-row0 rows=6 bitwise_equal=6 (100.0%) argmax_agree=6/6 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=8 blk-row>0 rows=42 bitwise_equal=42 (100.0%) argmax_agree=42/42 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=8 state-after-block blocks=6 full_state_bitwise_equal=6 partial(recurrent)_bitwise_equal=6 mean_frac_bytes_differing full=0.000000 partial=0.000000
+RESULT q06b-full M=16 blk-all  rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=16 blk-row0 rows=3 bitwise_equal=3 (100.0%) argmax_agree=3/3 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=16 blk-row>0 rows=45 bitwise_equal=45 (100.0%) argmax_agree=45/45 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=16 state-after-block blocks=3 full_state_bitwise_equal=3 partial(recurrent)_bitwise_equal=3 mean_frac_bytes_differing full=0.000000 partial=0.000000
+RESULT q06b-full M=2 drift    rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=2 drift-final-state full_bytes_differing=0.000000 partial_bytes_differing=0.000000
+RESULT q06b-full M=3 drift    rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=3 drift-final-state full_bytes_differing=0.000000 partial_bytes_differing=0.000000
+RESULT q06b-full M=4 drift    rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=4 drift-final-state full_bytes_differing=0.000000 partial_bytes_differing=0.000000
+RESULT q06b-full M=5 drift    rows=45 bitwise_equal=45 (100.0%) argmax_agree=45/45 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=8 drift    rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=8 drift-final-state full_bytes_differing=0.000000 partial_bytes_differing=0.000000
+RESULT q06b-full M=16 drift    rows=48 bitwise_equal=48 (100.0%) argmax_agree=48/48 max_abs_diff=0 mean_max_abs_diff=0
+RESULT q06b-full M=16 drift-final-state full_bytes_differing=0.000000 partial_bytes_differing=0.000000

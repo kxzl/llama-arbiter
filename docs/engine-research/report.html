@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rust rewrite of llama.cpp, or our own engine? Research report</title>
+<style>
+:root{
+  --bg:#ffffff; --fg:#1b1f24; --muted:#5b6470; --card:#f4f6f8; --line:#d5dae0;
+  --accent:#1d4ed8; --warn:#b45309; --good:#15803d; --bad:#b91c1c;
+  --ceil:#cdd3db; --tag:#475569;
+  --safe-bg:#dbeafe; --safe:#1d4ed8; --unsafe-bg:#ffedd5; --unsafe:#c2410c; --src-bg:#dcfce7; --src:#15803d;
+  --pre:#c2410c; --gen:#1d4ed8;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0f1318; --fg:#e6e9ed; --muted:#9aa4b2; --card:#181d24; --line:#2f3742;
+    --accent:#7aa2ff; --warn:#fbbf24; --good:#4ade80; --bad:#f87171;
+    --ceil:#3a4350; --tag:#9fb0c6;
+    --safe-bg:#172554; --safe:#7aa2ff; --unsafe-bg:#431407; --unsafe:#fb923c; --src-bg:#052e16; --src:#4ade80;
+    --pre:#fb923c; --gen:#7aa2ff;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:24px 20px 80px}
+h1{font-size:1.7rem;line-height:1.25;margin:0 0 6px}
+h2{font-size:1.25rem;margin:2.2rem 0 .6rem;padding-top:.4rem;border-top:1px solid var(--line)}
+h3{font-size:1.02rem;margin:1.2rem 0 .3rem}
+p{margin:.5rem 0}
+.meta{color:var(--muted);font-size:.9rem}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0}
+@media (max-width:760px){.grid2{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card h3{margin-top:0}
+.verdict{font-size:1.15rem;font-weight:700;margin:0 0 .3rem}
+.no{color:var(--bad)} .yes{color:var(--good)}
+ul{margin:.4rem 0 .4rem 1.2rem;padding:0}
+li{margin:.25rem 0}
+table{border-collapse:collapse;width:100%;margin:.6rem 0;font-size:.93rem}
+th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+th{background:var(--card)}
+td.n,th.n{text-align:right;white-space:nowrap}
+a.t{font:.78rem ui-monospace,Menlo,Consolas,monospace;color:var(--tag);text-decoration:none;white-space:nowrap}
+a.t:hover{text-decoration:underline}
+em.f{font-style:normal;font:700 .68rem system-ui,sans-serif;text-transform:uppercase;letter-spacing:.03em;padding:1px 5px;border-radius:4px;border:1px solid var(--warn);color:var(--warn);white-space:nowrap}
+.box{border:1px solid var(--line);border-left:4px solid var(--warn);background:var(--card);border-radius:6px;padding:10px 14px;margin:14px 0}
+.box.ok{border-left-color:var(--good)}
+.box.bad{border-left-color:var(--bad)}
+.box h3{margin-top:0}
+figure{margin:16px 0;padding:0}
+figcaption{color:var(--muted);font-size:.86rem;margin-top:4px}
+svg{width:100%;height:auto;display:block}
+svg text{fill:var(--fg);font:13px system-ui,-apple-system,"Segoe UI",sans-serif}
+svg text.b{font-weight:700}
+svg text.m{fill:var(--muted);font-size:12px}
+svg .ceil{fill:var(--ceil)}
+svg .meas{fill:var(--accent)}
+svg .pre{fill:var(--pre)}
+svg .gen{fill:var(--gen)}
+svg .safe{fill:var(--safe-bg);stroke:var(--safe);stroke-width:1.5}
+svg .unsafe{fill:var(--unsafe-bg);stroke:var(--unsafe);stroke-width:1.5}
+svg .src{fill:var(--src-bg);stroke:var(--src);stroke-width:1.5}
+svg .ln{stroke:var(--muted);stroke-width:1.2;fill:none}
+details{border:1px solid var(--line);border-radius:8px;margin:8px 0;background:var(--card)}
+summary{cursor:pointer;padding:8px 12px;font-weight:600}
+details .in{padding:0 14px 10px}
+details ol{margin:.3rem 0 .3rem 1.2rem;padding:0}
+.small{font-size:.88rem;color:var(--muted)}
+code{font:.88em ui-monospace,Menlo,Consolas,monospace;background:var(--card);padding:0 3px;border-radius:3px}
+</style>
+</head>
+<body>
+<main>
+
+<h1>Rust rewrite of llama.cpp, or our own engine?</h1>
+<p class="meta">Research report, 2026-12-17. For the owner and for Vortiago (author of llama-arbiter). Machines: "Mac M2 24 GB" and "desktop (Ryzen 5600X + RX 6800 XT)". Every number carries a tag that links to the source report in this folder. Tags: <em class="f">derived</em> our arithmetic, <em class="f">inference</em> reasoning without a measurement, <em class="f">self-reported</em> vendor or author number nobody reproduced, <em class="f">unverified</em> not confirmed, <em class="f">prediction</em> reasoning from source code, nothing run.</p>
+
+<div class="box ok">
+<h3>Measured today (2026-12-17)</h3>
+<p class="small">Two new measured reports: <a class="t" href="quickwins-mac.md">[quickwins-mac]</a> on the Mac M2 (the daily server stopped for the tests, started again after) and <a class="t" href="verify-exactness.md">[verify-exactness]</a> on a CPU-only x86 host. Both are measurements, not estimates. Samples are small; each report lists its limits.</p>
+<ul>
+<li><b>ubatch 256 to 512: prefill +29% to +51% on the Mac.</b> 2k prompt 127 to 193 tok/s, 8k prompt 113 to 146 tok/s, in a quiet re-run. Cost: 54 MiB more GPU compute buffer. 1024 and 2048 showed no clear further gain, but were not re-run in the quiet window. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li><b>MTP on the Mac: +45% to +60% on code and JSON, about 0 on prose.</b> Acceptance: JSON 93%, code 83% to 90%, prose 32% to 45%. <b>n-max 2 ties n-max 3 on code and JSON and beats it on prose</b> (14.4 vs 12.3 tok/s; n=3 is slower than no drafting on prose). Step time: about 65 ms with no draft, about 125 ms at n=2, 150 to 190 ms at n=3. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li><b>Greedy departure is batch non-invariance, not drafting.</b> A verify row is not bit-equal to a one-token decode of the same token, for every M from 2 to 16 (0 of 32 rows). Text leaves plain decode only at near-ties (top-1 minus top-2 probability 0.001 to 0.105). MTP and DFlash2 leave at the same token. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li><b>Remove one dispatch rule and it goes away.</b> Built with <code>-DGGML_LLAMAFILE=OFF</code>: M = 2 to 7 are bit-identical to one-token decode (logits, KV, recurrent state), and MTP and DFlash2 text is identical to plain decode on 4 of 4 prompts (128 tokens each). M = 8 and up still differ, cause not found. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li><b>Root cause on x86:</b> the first differing op is the F32 MoE router matmul. <code>llamafile_sgemm</code> refuses one column, so decode uses <code>ggml_vec_dot</code> and any M of 2 or more uses tinyBLAS, with a different summation order. Arbiter patch I1/0002 (vectorised <code>dsv4_hc_pre</code>) adds its own non-invariance, upstream of the router. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li><b>CUDA is predicted to diverge too</b> (flash-attention kernel choice by row count, F32/F16 matmul path by column count). <em class="f">prediction</em> Nothing was run on a GPU. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li><b>Cache:</b> resuming a displaced 8k conversation costs 0.15 s with upstream <code>--cache-ram</code>, 0.52 s with <code>--cache-disk</code> after a server restart, 0.36 s with arbiter-style save and restore, and 46 to 85 s cold. The speed is equal. The difference is RAM: about 350 MB per 8k conversation held in memory on a machine already swapping. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li><b>Expert locality (Qwen4-35B-A3B, per-layer LRU hit rate at 12.5% / 25% / 50% of experts):</b> code 66% / 81% / 93%, prose 77% / 90% / 98%. Decode only, one prompt per type. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+</ul>
+<figure>
+<svg viewBox="0 0 960 255" role="img" aria-label="Decode speed on the Mac M2 by prompt type, with no draft, MTP n-max 2 and MTP n-max 3">
+  <text class="b" x="20" y="20">Decode tok/s, Qwen4-35B-A3B on Mac M2, 256 tokens out, 6 requests per bar (higher is better)</text>
+  <path class="ln" d="M60 200 H940"/>
+
+  <rect class="ceil" x="80" y="101" width="60" height="99" rx="2"/><text x="84" y="96">16.5</text>
+  <rect class="meas" x="150" y="61.4" width="60" height="138.6" rx="2"/><text x="154" y="56">23.1</text>
+  <rect class="pre" x="220" y="64.4" width="60" height="135.6" rx="2"/><text x="224" y="59">22.6</text>
+  <text class="b" x="150" y="220">JSON</text>
+
+  <rect class="ceil" x="370" y="108.8" width="60" height="91.2" rx="2"/><text x="374" y="104">15.2</text>
+  <rect class="meas" x="440" y="67.4" width="60" height="132.6" rx="2"/><text x="444" y="62">22.1</text>
+  <rect class="pre" x="510" y="54.8" width="60" height="145.2" rx="2"/><text x="514" y="50">24.2</text>
+  <text class="b" x="440" y="220">Code</text>
+
+  <rect class="ceil" x="660" y="117.8" width="60" height="82.2" rx="2"/><text x="664" y="113">13.7</text>
+  <rect class="meas" x="730" y="113.6" width="60" height="86.4" rx="2"/><text x="734" y="109">14.4</text>
+  <rect class="pre" x="800" y="126.2" width="60" height="73.8" rx="2"/><text x="804" y="121">12.3</text>
+  <text class="b" x="730" y="220">Prose</text>
+
+  <rect class="ceil" x="60" y="236" width="12" height="10"/><text class="m" x="78" y="245">no draft</text>
+  <rect class="meas" x="160" y="236" width="12" height="10"/><text class="m" x="178" y="245">MTP n-max 2</text>
+  <rect class="pre" x="290" y="236" width="12" height="10"/><text class="m" x="308" y="245">MTP n-max 3 (run 2, load 3 to 7)</text>
+</svg>
+<figcaption>Figure 0. MTP pays on predictable text and not on prose. Two more n-max 3 runs under heavier load gave 30% lower speeds, so compare bars within one run, and trust step time more than tok/s. Thinking off, one prompt per type. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></figcaption>
+</figure>
+</div>
+
+<h2 style="border-top:none;margin-top:1.2rem">The answer</h2>
+<div class="grid2">
+  <div class="card">
+    <p class="verdict no">Q1. Rewrite llama.cpp in Rust? No.</p>
+    <ul>
+      <li><b>Speed does not change.</b> A Rust NEON port of ggml's q4_0 and q8_0 dot kernels ran within 0 to 3% of C. Safe scalar Rust was 2.3x (Q8_0) to 11x (Q4_0) slower. <a class="t" href="experiments.md">[experiments]</a> Host code is about 2% of a decode step on the Mac. <a class="t" href="workload.md">[workload]</a></li>
+      <li><b>Safety gain is real but narrow.</b> All 13 GHSA advisories sit in code that parses untrusted input: GGUF 5, RPC 4, vocab 3, server 1. <a class="t" href="anatomy.md">[anatomy]</a> About 52 of 66 CVEs are memory-corruption classes. <a class="t" href="landscape.md">[landscape]</a></li>
+      <li><b>Churn kills a port.</b> 5,983 commits and 1,213 authors in 12 months. <a class="t" href="anatomy.md">[anatomy]</a> The earlier Rust-around-ggml project was archived after GGUF landed. <a class="t" href="landscape.md">[landscape]</a></li>
+      <li><b>Use Rust at the edges only:</b> GGUF loader, RPC, server, behind the C API. <a class="t" href="anatomy.md">[anatomy]</a></li>
+    </ul>
+  </div>
+  <div class="card">
+    <p class="verdict yes">Q2. Build our own Rust engine? Yes, but not as a port.</p>
+    <ul>
+      <li>Worth it only for what llama.cpp plus arbiter do not do. Six openings, ranked below.</li>
+      <li>The best one is cheap, bit-exact multi-token verify for speculative decoding. On the Mac, MTP now measures +45% to +60% on code and JSON and about 0 on prose, and a verify step still costs about 2x a plain step (125 vs 65 ms at n=2). <a class="t" href="quickwins-mac.md">[quickwins-mac]</a> The exactness half is reachable on CPU: one matmul path for all M gives bit-equal rows for M = 2 to 7. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+      <li><b>No engine exists yet.</b> Only a kernel port and compile-time tests were run. Every gain below is a research estimate until the four PoC steps run. The plan's design.md and PoC are not among the reports used here. <a class="t" href="plan.md">[plan]</a></li>
+    </ul>
+  </div>
+</div>
+
+<h2>Q1 in numbers: why a rewrite does not pay</h2>
+<table>
+<tr><th>One 4096-long row, ns per call (lower is better)</th><th class="n">Q4_0 x Q8_0</th><th class="n">Q8_0 x Q8_0</th></tr>
+<tr><td>C ggml NEON (clang -O3)</td><td class="n">112 (run 2: 106)</td><td class="n">86</td></tr>
+<tr><td>Rust NEON, fused multiply-add (<code>vfmaq</code>)</td><td class="n">128 (run 2: 107)</td><td class="n">85</td></tr>
+<tr><td>Rust safe scalar (iterator)</td><td class="n">1,217 (11x)</td><td class="n">198 (2.3x)</td></tr>
+<tr><td>Rust <code>std::simd</code> (nightly)</td><td class="n">454 (2.6x in its own run)</td><td class="n">218 (2.4x)</td></tr>
+</table>
+<p class="small">Source: <a class="t" href="experiments.md">[experiments]</a> Single thread. The report calls NEON C vs Rust a tie; one noisy sample read 14% slower. Bounds checks cost 6 to 7% on Q4_0 and 0% on Q8_0. The big gap is the <code>sdot</code> instruction, which safe code does not reach.</p>
+<ul>
+<li><b>Other rewrites agree.</b> rav1d reuses dav1d's assembly and is still 5 to 9% slower. A safe-SIMD fork is 1.6 to 2.8x slower. <a class="t" href="landscape.md">[landscape]</a></li>
+<li><b>Rust engines are slower today because of kernels.</b> On Metal, llama.cpp prompt processing was 2.7x candle (2.7k to 3.2k vs 1.0k to 1.1k tok/s). Small 0.5B model, loaded machine. <a class="t" href="experiments.md">[experiments]</a></li>
+<li><b>Size of the job.</b> About 327k host-side lines to port. About 170k kernel lines stay in CUDA, Metal, GLSL, WGSL and OpenCL anyway. <a class="t" href="anatomy.md">[anatomy]</a> 190 architectures and 19 backends. <a class="t" href="landscape.md">[landscape]</a></li>
+<li><b>Safe Rust mostly turns corruption into a crash.</b> Of 13 advisories: 8 prevented, 5 partly, 0 not. A remote panic is still a denial of service. <a class="t" href="anatomy.md">[anatomy]</a></li>
+<li><b>Maintainers said no.</b> The only "Rewrite in Rust" issue (#23283) was closed as a joke. <a class="t" href="landscape.md">[landscape]</a> A fuzz harness on the GGUF, vocab and RPC parsers would get much of the safety benefit in C++. The tree has none. <a class="t" href="anatomy.md">[anatomy]</a></li>
+<li><b>Where Rust does pay:</b> GGUF parser (1.7k lines, 5 of 13 advisories), RPC (5.1k lines, 4 of 13), HTTP server (35k lines), all behind the C API. <a class="t" href="anatomy.md">[anatomy]</a></li>
+</ul>
+
+<h2>Where the time goes on our machines</h2>
+<figure>
+<svg viewBox="0 0 960 330" role="img" aria-label="Measured speed as a share of the ceiling, for decode and prefill on Mac M2 and desktop">
+  <text class="b" x="20" y="22">Mac M2 24 GB (Qwen4-35B-A3B, MoE + recurrent layers)</text>
+  <text x="20" y="60">Decode, no draft</text>
+  <rect class="ceil" x="260" y="46" width="460" height="20" rx="3"/><rect class="meas" x="260" y="46" width="276" height="20" rx="3"/>
+  <text x="730" y="61">20 of 33 tok/s (60%)</text>
+  <text x="20" y="96">Decode with MTP</text>
+  <rect class="ceil" x="260" y="82" width="460" height="20" rx="3"/><rect class="meas" x="260" y="82" width="198" height="20" rx="3"/>
+  <text x="730" y="97">21.7 of about 50 (43%)</text>
+  <text x="20" y="132">Prefill</text>
+  <rect class="ceil" x="260" y="118" width="460" height="20" rx="3"/><rect class="meas" x="260" y="118" width="132" height="20" rx="3"/>
+  <text x="730" y="133">about 115 of about 400 (29%)</text>
+  <text class="m" x="20" y="158">Ceilings: 91 GB/s measured GPU read (decode); 80% of the 3.43 TFLOPS measured matrix peak (prefill). No-draft decode has n=2. [hw-mac-m2]</text>
+
+  <text class="b" x="20" y="196">Desktop (Ryzen 5600X + RX 6800 XT, 27B ternary dense model)</text>
+  <text x="20" y="234">Decode, no draft</text>
+  <rect class="ceil" x="260" y="220" width="460" height="20" rx="3"/><rect class="meas" x="260" y="220" width="285" height="20" rx="3"/>
+  <text x="730" y="235">41.5 of 65 to 68 (62%)</text>
+  <text x="20" y="270">Prefill</text>
+  <rect class="ceil" x="260" y="256" width="460" height="20" rx="3"/><rect class="meas" x="260" y="256" width="253" height="20" rx="3"/>
+  <text x="730" y="271">420 of 768 (55% of FP16 peak)</text>
+  <text class="m" x="20" y="296">Ceilings: 512 GB/s and 41.5 TFLOPS FP16 (spec). Numbers are the arbiter's own earlier runs, not re-run. [hw-desktop]</text>
+  <text class="m" x="20" y="316">Each bar is scaled to its own ceiling. Grey = ceiling, blue = measured. Different models on the two machines: compare shapes, not tok/s.</text>
+</svg>
+<figcaption>Figure 1. Measured vs ceiling. Mac prefill has the biggest gap (3.5x of headroom). Plain decode is within 1.3x to 1.5x of the hardware on both machines, so a new decode kernel cannot win much. Decode with drafting has more room (2.3x on the Mac). Update: after the ubatch 512 test, Mac prefill measured 146 tok/s (8k) to 193 tok/s (2k) in a quiet window, so the prefill bar above (ubatch 256) is now conservative. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></figcaption>
+</figure>
+
+<figure>
+<svg viewBox="0 0 960 250" role="img" aria-label="Time split of agent turns with and without prefix cache">
+  <text class="b" x="20" y="22">Real agent traffic on the Mac M2 (OpenCode client): compute time, prefill vs generate</text>
+  <text x="20" y="66">With the cache (today)</text>
+  <rect class="pre" x="260" y="48" width="26" height="30" rx="2"/><rect class="gen" x="286" y="48" width="113" height="30" rx="2"/>
+  <text x="410" y="68">1,161 s: prefill 219 s (19%), generate 942 s (81%)</text>
+  <text x="20" y="126">Without the cache</text>
+  <rect class="pre" x="260" y="108" width="528" height="30" rx="2"/><rect class="gen" x="788" y="108" width="113" height="30" rx="2"/>
+  <text x="260" y="162">5,342 s: prefill about 4,400 s (82%, derived), generate 942 s</text>
+  <text class="m" x="20" y="196">Cache reuse: 505.6k of 532k prompt tokens (95%). Median turn: 189 new tokens, 1.7 s prefill, 11.1 s generate. [hw-mac-m2] [workload]</text>
+  <text class="m" x="20" y="216">Cache miss on a cold 9k to 11k token prompt: 84 to 130 s (re-measured today: 46 to 85 s for 8k). Restoring a saved 400 to 580 MB state: 0.2 to 0.3 s. [hw-mac-m2] [quickwins-mac]</text>
+  <rect class="pre" x="20" y="232" width="12" height="10"/><text class="m" x="38" y="241">prefill</text>
+  <rect class="gen" x="100" y="232" width="12" height="10"/><text class="m" x="118" y="241">generate</text>
+</svg>
+<figcaption>Figure 2. The prefix cache is what keeps prefill at 13% to 19% of turn time. <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a> gives 13% median and 17% aggregate for turns with 2k+ context, <a class="t" href="workload.md">[workload]</a> gives 19% for all real requests. On the desktop: 92% decode, 8% prefill, small sample, 82.5% of prompt tokens from cache. <a class="t" href="hw-desktop.md">[hw-desktop]</a></figcaption>
+</figure>
+<ul>
+<li><b>Mac prefill is slow because of the model shape, not Metal.</b> A small dense Q4_K model reaches 2.8 TFLOPS, 80% of the 3.43 TFLOPS matrix peak, on the same GPU. <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a> Slow parts here: MoE with about 8 tokens per expert per 256-token ubatch, IQ3 dequant, recurrent layers.</li>
+<li><b>Prefill work pays on the cache-miss tail and first load, not the median turn.</b> <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a></li>
+<li><b>Desktop prefill is compute bound with no matrix units (RDNA2).</b> The remaining gap is tiling and dequant cost. Hand tuning might give 1.2x to 1.4x <em class="f">inference</em>. <a class="t" href="hw-desktop.md">[hw-desktop]</a></li>
+</ul>
+
+<h2>Q2: six openings for our own engine, ranked</h2>
+<table>
+<tr><th>#</th><th>Opening</th><th>Evidence</th><th>Risk and first test</th></tr>
+<tr><td>a</td><td><b>Cheap, bit-exact multi-token verify</b> for speculative decoding</td>
+<td>MTP drafts are accepted (about 72%, 3.4 tokens per step, OpenCode). <a class="t" href="workload.md">[workload]</a> Measured today: MTP gives +45% to +60% on code and JSON and about 0 on prose, because a verify step costs about 125 ms at n=2 and 150 to 190 ms at n=3 against about 65 ms plain. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a> Routed experts are only 16% of bytes for one token <em class="f">derived</em>, so the gap is mostly kernel efficiency at 2 to 8 rows <em class="f">inference</em>. <a class="t" href="moe-and-quants.md">[moe-and-quants]</a><br><b>Exactness, measured:</b> the greedy departure in arbiter PR #19 is batch non-invariance of the forward pass. On CPU, row-invariance is achievable for small M by using one matmul path for all M: with the tinyBLAS path off, M = 2 to 7 are bit-identical to decode, and MTP and DFlash2 text equals plain text on 4 of 4 prompts. M = 8 and up still differ, cause not found. <a class="t" href="verify-exactness.md">[verify-exactness]</a></td>
+<td><b>The cost of the exact path is still open.</b> The speed of M-column blocks with and without the shared path, for M = 2 to 4, is the number to get next. Retrofitting exactness elsewhere cost about 12% or 0.68x to 0.94x; designing it in is not measured. <a class="t" href="spec-decoding.md">[spec-decoding]</a> The CUDA side is a prediction only. Test: PoC 2 and 3, plus <code>exact.cpp</code> on a GPU build. <a class="t" href="verify-exactness.md">[verify-exactness]</a></td></tr>
+<tr><td>b</td><td><b>Native prefix/KV cache:</b> pages, radix index, write-behind to disk, hybrid-state checkpoints. Absorbs arbiter's park and recall.</td>
+<td>About 4.2k of the router's 8.4k Python lines work around missing llama.cpp APIs. <a class="t" href="arbiter-tricks-and-kv.md">[arbiter-tricks-and-kv]</a> Recompute is about 95x to 400x slower per token than loading. <a class="t" href="arbiter-tricks-and-kv.md">[arbiter-tricks-and-kv]</a> A recurrent checkpoint (113 MiB) equals about 3,100 tokens of KV, so a fixed 2,048-token grid costs more than it protects. <a class="t" href="arbiter-tricks-and-kv.md">[arbiter-tricks-and-kv]</a></td>
+<td><b>Upstream already added <code>--cache-disk</code></b> (PR #32303, in the current pin). A/B done today for an 8k resume: upstream <code>--cache-ram</code> 0.15 s, <code>--cache-disk</code> after restart 0.52 s, arbiter save and restore 0.36 s, cold 46 to 85 s. <b>Speed is equal; the difference is RAM use</b> (about 350 MB per 8k conversation in memory). n=1 per variant. Spill to disk on displacement and the router's own overhead are untested. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a> The native gain is mostly simplicity. <a class="t" href="arbiter-tricks-and-kv.md">[arbiter-tricks-and-kv]</a></td></tr>
+<tr><td>c</td><td><b>MoE handling:</b> hot set 16 GiB of the 26.75 GiB file; per-layer LRU expert slots for smaller machines; PCIe overlap on the desktop</td>
+<td>PLE table is 10.7 GiB, read as 16 small rows per token, so it is paged. The rest (16.0 GiB) fits a 24 GB Mac. Per token only 2.51 GiB is read. <a class="t" href="moe-and-quants.md">[moe-and-quants]</a> Desktop MoE offload is limited by PCIe staging without overlap: 300 to 390 tok/s measured vs a 650 to 1,000 ceiling <em class="f">derived</em>. <a class="t" href="hw-desktop.md">[hw-desktop]</a> On Apple, overlapping SSD reads with GPU work does not pay. <a class="t" href="moe-and-quants.md">[moe-and-quants]</a></td>
+<td><b>Measured today, Qwen4-35B-A3B decode:</b> per-layer LRU hit rate at 12.5% / 25% / 50% of experts is code 66% / 81% / 93% and prose 77% / 90% / 98%. LRU matches or beats the best fixed set in hindsight on code. Layers differ a lot (30% to 92% at the smallest size), so size the cache per layer. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a> Open: prompt-time routing, the expert union in a verify step, and the SSD's real random-read speed (about 2 GB/s of miss traffic at 25% resident is an inference). Prefetch gave nothing at batch 1 in four projects.</td></tr>
+<tr><td>d</td><td><b>Safety by design:</b> validated zero-copy GGUF view, cargo-fuzz, no RPC, privilege drop</td>
+<td>Three GHSAs are the same bug: size arithmetic overflow, one a bypass of the earlier fix. One checked size type removes the class. About 2k lines. <a class="t" href="design-survey.md">[design-survey]</a> <a class="t" href="anatomy.md">[anatomy]</a></td>
+<td>Panics are still a remote crash: use a worker process and <code>catch_unwind</code>. Chat templates are code-like and need a limited evaluator. macOS Seatbelt profile <em class="f">unverified</em>. <a class="t" href="design-survey.md">[design-survey]</a> Test: PoC 1.</td></tr>
+<tr><td>e</td><td><b>Small surface:</b> 8 quant formats, about 25 core ops with reference implementations, models as config plus a block library</td>
+<td>The target file needs 7 quant types plus F32/F16/BF16; 8 cover every Unsloth UD file seen. Each extra type costs about 100 to 150 mat-vec lines per backend plus a lookup table for codebook types. <a class="t" href="moe-and-quants.md">[moe-and-quants]</a> A 3,036-line engine (calm) reached 85% to 92% of bandwidth on one GPU, no GGUF. <a class="t" href="design-survey.md">[design-survey]</a></td>
+<td>Dropping IQ1/IQ2 loses the files that fit big models on 16 GB machines. No gpt-oss until MXFP4 is added (cheap).</td></tr>
+<tr><td>f</td><td><b>Kernels:</b> one shared C++-subset source for Metal/CUDA/HIP with about 300-line per-vendor headers; Vulkan as fallback and as the main path on the RX 6800 XT (no ROCm there)</td>
+<td>llama.cpp's HIP backend already reuses the CUDA tree through a 372-line header. Metal runtime compile on the M2: 14 to 57 ms per pipeline cold, about 1 ms warm, whole llama.cpp library about 9.2 s cold. <a class="t" href="kernel-languages.md">[kernel-languages]</a> The desktop runs Vulkan/RADV only. <a class="t" href="hw-desktop.md">[hw-desktop]</a></td>
+<td>No single source reaches 90% of hand-tuned on all four kernels. Decode matvec yes; prefill matmul, flash attention and MoE gather need per-vendor overrides. Nothing was measured on NVIDIA or AMD. <a class="t" href="kernel-languages.md">[kernel-languages]</a></td></tr>
+</table>
+<p class="small">Ranking note: by effect on real workload, the prefix cache is the biggest lever today (<a class="t" href="workload.md">[workload]</a> says so), but llama.cpp plus arbiter already capture it at 95% reuse. The openings are ranked by what is still open, not by what matters most.</p>
+
+<div class="box ok">
+<h3>Speculative decoding: DFlash2 or MTP?</h3>
+<p><b>MTP first.</b> MTP is the model's own extra head: one layer, 0.594 GB, already inside the Qwen4 GGUF. DFlash2 is a separate 395M-parameter drafter file. Both run in llama.cpp today. <a class="t" href="spec-decoding.md">[spec-decoding]</a></p>
+<ul>
+<li>MTP gains: +10% to +25% on an M5 Max, +45% on an RTX 3090, +71% on Strix Halo (third-party). <a class="t" href="spec-decoding.md">[spec-decoding]</a></li>
+<li>DFlash2 vs MTP: +8% to +10% on Strix Halo (third-party). But 9% to 11% slower on the arbiter's CUDA box with another model (measured by Vortiago). <a class="t" href="spec-decoding.md">[spec-decoding]</a></li>
+<li>Design: one verify primitive, drafters as plug-ins, a controller that picks the draft length (cap 3) or switches drafting off. Chains first, API ready for trees. <a class="t" href="spec-decoding.md">[spec-decoding]</a> Measured on the Mac today: cap 2 is at least as good as 3 (tie on code and JSON, +17% on prose), and drafting gains nothing on prose (14.4 vs 13.7 tok/s with no draft). <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+</ul>
+</div>
+
+<h2>What the proposed engine looks like</h2>
+<figure>
+<svg viewBox="0 0 900 580" role="img" aria-label="Module diagram of the proposed engine">
+  <rect class="safe" x="20" y="10" width="860" height="46" rx="6"/>
+  <text class="b" x="34" y="30">Server</text>
+  <text x="34" y="47">local-only, no RPC, request caps, OpenAI + Anthropic adapters, privilege drop after load</text>
+
+  <path class="ln" d="M155 56 V74 M450 56 V74 M745 56 V74"/>
+  <rect class="safe" x="20" y="74" width="270" height="92" rx="6"/>
+  <text class="b" x="34" y="94">Scheduler</text>
+  <text x="34" y="114">prefill + decode lanes, chunked</text>
+  <text x="34" y="132">plan per shape bucket,</text>
+  <text x="34" y="150">no allocation in the decode loop</text>
+  <rect class="safe" x="315" y="74" width="270" height="92" rx="6"/>
+  <text class="b" x="329" y="94">Speculative verify</text>
+  <text x="329" y="114">verify(rows of token + parent)</text>
+  <text x="329" y="132">drafters: n-gram, MTP, DFlash2</text>
+  <text x="329" y="150">controller picks k, or off</text>
+  <rect class="safe" x="610" y="74" width="270" height="92" rx="6"/>
+  <text class="b" x="624" y="94">KV / prefix cache</text>
+  <text x="624" y="114">pages + radix index + hash keys</text>
+  <text x="624" y="132">disk tier, write-behind</text>
+  <text x="624" y="150">hybrid-state checkpoints</text>
+
+  <path class="ln" d="M155 166 V188 M450 166 V188 M745 166 V188"/>
+  <rect class="safe" x="20" y="188" width="420" height="92" rx="6"/>
+  <text class="b" x="34" y="208">Core IR: about 25 ops, closed set</text>
+  <text x="34" y="228">each op has a plain-Rust reference (test oracle)</text>
+  <text x="34" y="246">row-invariant by contract: same bits for M = 1 to 8</text>
+  <text x="34" y="264">gather-experts-by-index is a first-class op</text>
+  <rect class="safe" x="460" y="188" width="420" height="92" rx="6"/>
+  <text class="b" x="474" y="208">Model table (data, not code)</text>
+  <text x="474" y="228">GGUF arch name to block list + tensor names</text>
+  <text x="474" y="246">blocks: attention, GDN/SSM, gated FFN, MoE</text>
+  <text x="474" y="264">new block = a Rust fn that emits IR only</text>
+
+  <path class="ln" d="M120 280 V302 M340 280 V302 M560 280 V302 M780 280 V302"/>
+  <rect class="unsafe" x="20" y="302" width="200" height="72" rx="6"/>
+  <text class="b" x="34" y="322">Metal</text><text x="34" y="342">MSL, runtime compile</text><text x="34" y="360">Mac M2 and newer</text>
+  <rect class="unsafe" x="240" y="302" width="200" height="72" rx="6"/>
+  <text class="b" x="254" y="322">CUDA</text><text x="254" y="342">NVRTC, cubin per sm_XX</text><text x="254" y="360">NVIDIA</text>
+  <rect class="unsafe" x="460" y="302" width="200" height="72" rx="6"/>
+  <text class="b" x="474" y="322">HIP</text><text x="474" y="342">hipRTC, code object per gfx</text><text x="474" y="360">AMD with ROCm</text>
+  <rect class="unsafe" x="680" y="302" width="200" height="72" rx="6"/>
+  <text class="b" x="694" y="322">Vulkan</text><text x="694" y="342">GLSL + shaderc, fallback;</text><text x="694" y="360">main path on RX 6800 XT</text>
+
+  <rect class="safe" x="20" y="390" width="860" height="48" rx="6"/>
+  <text class="b" x="34" y="410">Kernel cache</text>
+  <text x="130" y="410">key = device + toolchain + source hash. Built at first load, never on the request path.</text>
+  <text x="34" y="428">Cold 14 to 57 ms per pipeline, warm about 1 ms (measured on the Mac M2, loaded machine).</text>
+  <rect class="src" x="20" y="448" width="860" height="48" rx="6"/>
+  <text class="b" x="34" y="468">GPU source text</text>
+  <text x="162" y="468">kernels/shared: one source per kernel family, plus prims/{metal,cuda,hip}.h of about 300 lines each,</text>
+  <text x="34" y="486">plus optional per-vendor overrides, each tested against the shared kernel and the Rust reference.</text>
+  <rect class="safe" x="20" y="506" width="860" height="48" rx="6"/>
+  <text class="b" x="34" y="526">GGUF view</text>
+  <text x="112" y="526">validated zero-copy, checked size math, cargo-fuzz. The only code that touches raw file bytes.</text>
+  <text x="34" y="544">8 quant types + F32/F16/BF16. Expert slabs and a row-addressed store for the per-layer embedding table.</text>
+
+  <rect class="safe" x="20" y="562" width="14" height="12"/><text class="m" x="40" y="572">safe Rust (forbid unsafe)</text>
+  <rect class="unsafe" x="230" y="562" width="14" height="12"/><text class="m" x="250" y="572">backend host code, SIMD, GPU FFI (unsafe)</text>
+  <rect class="src" x="650" y="562" width="14" height="12"/><text class="m" x="670" y="572">GPU source text</text>
+</svg>
+<figcaption>Figure 3. Proposed modules. Shape follows the design survey and the kernel, KV and speculative reports. <a class="t" href="design-survey.md">[design-survey]</a> <a class="t" href="kernel-languages.md">[kernel-languages]</a> <a class="t" href="arbiter-tricks-and-kv.md">[arbiter-tricks-and-kv]</a> <a class="t" href="spec-decoding.md">[spec-decoding]</a> Design intent only, nothing is built.</figcaption>
+</figure>
+<ul>
+<li><b>Acceptance metric:</b> achieved GB/s over peak GB/s for decode (target 80% or more), and prefix-hit rate next to tok/s. <a class="t" href="design-survey.md">[design-survey]</a> <a class="t" href="hw-desktop.md">[hw-desktop]</a></li>
+<li><b>Mac M2 is a different target from M5.</b> The Metal 4 tensor API is off on pre-M5 chips, so keep it as a separate backend. <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a></li>
+<li><b>Memory is tight on the 24 GB Mac:</b> 16.1 GB on the GPU, an 11 GB table mmapped, swap 3.5 of 5 GB used during tests. Max single GPU buffer is 14.3 GB, so a 16 GiB hot set needs several buffers <em class="f">derived</em>. <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a></li>
+</ul>
+
+<h2>What will not help</h2>
+<table>
+<tr><th>Idea</th><th>Why not</th></tr>
+<tr><td>A faster host language for decode</td><td>Host is about 2% of a step; 74% is GPU wait, 18% the MTP draft. <a class="t" href="workload.md">[workload]</a></td></tr>
+<tr><td>Tree drafting now</td><td>+2% to +10% at best, 1.6% to 3.9% worse on tool-agent prompts; needs per-branch recurrent-state kernels on every backend; exactness unproven. <a class="t" href="spec-decoding.md">[spec-decoding]</a></td></tr>
+<tr><td>N-gram on top of MTP</td><td>Arbiter measured 1.4% to 4.8% slower. <a class="t" href="workload.md">[workload]</a> <a class="t" href="spec-decoding.md">[spec-decoding]</a> A gated n-gram inside tool-call arguments reaches 2.5 to 3.6 tokens per step in simulation; not tested live. <a class="t" href="workload.md">[workload]</a></td></tr>
+<tr><td>Pure compilers as the kernel source</td><td>tinygrad about 4 vs about 74 tok/s on an M4 Pro (third-party); every compiler path still hand-writes the quantized matvec. <a class="t" href="design-survey.md">[design-survey]</a></td></tr>
+<tr><td>CubeCL in v1</td><td>Alpha, no GGUF k-quant kernels, Burn 4.3x to 8.3x slower than MLX on Qwen3-0.6B decode, three open Metal correctness issues. Track it, do not bet on it. <a class="t" href="kernel-languages.md">[kernel-languages]</a></td></tr>
+<tr><td>A new quant format</td><td>Splits us from the GGUF ecosystem. Lossless load-time repack gets part of the gain. <a class="t" href="design-survey.md">[design-survey]</a></td></tr>
+<tr><td>Learned expert prefetch in v1</td><td>No gain at batch 1 in four projects. <a class="t" href="moe-and-quants.md">[moe-and-quants]</a></td></tr>
+</table>
+
+<h2>Do now in llama-arbiter, no engine needed</h2>
+<p class="small">The five quick wins from the first round were run today. Status and what each found:</p>
+<ol>
+<li><b>ubatch above 256 on the Mac: DONE, worth doing.</b> 512 gives prefill +29% (8k) to +51% (2k) in a quiet re-run, for 54 MiB more compute buffer. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li><b>MTP on/off A/B: DONE.</b> +45% to +60% on code and JSON, about 0 on prose. n-max 2 ties 3 on code and JSON and beats it on prose. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li><b>Upstream <code>--cache-ram</code> and <code>--cache-disk</code> against park/recall: DONE for one 8k resume.</b> Equal speed (0.15 s, 0.52 s after restart, 0.36 s). The difference is RAM use. Spill on displacement and router overhead are not tested. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li><b>Bitwise check, verify rows against decode rows on CPU: DONE.</b> It answers PR #19: batch non-invariance, with a one-switch fix for M = 2 to 7. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li><b>Capture per-turn data: NOT turned on, code read instead.</b> <code>CAPTURE</code> stores every request body as readable text (the whole chat, tool results included), keeps the last 24 per conversation, and creates files with the default umask. If wanted: a 0700 directory, <code>umask 077</code>, a bounded window, then delete. The numeric event log already covers sizes and speeds. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+</ol>
+<h3>Two config changes recommended (not applied)</h3>
+<ul>
+<li><b><code>UBATCH=512</code>: well supported.</b> It holds in the noisy pass and the quiet pass. Only the owner's untracked config changes.</li>
+<li><b><code>SPEC_N_MAX=2</code>: moderate support.</b> One prompt per type, 256 tokens, thinking off. It needs a tracked change in <code>bin/common.sh</code> (read <code>${SPEC_N_MAX:-3}</code> instead of the fixed 3; default stays 3). Watch swap for a day after restarting, since the Mac sat at 9 of 10 GB swap during the tests. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+</ul>
+<h3>To share with Vortiago</h3>
+<ul>
+<li><b>A build with <code>-DGGML_LLAMAFILE=OFF</code> is an exact verify option on CPU</b> for M = 2 to 7 on the Qwen4 model tested, and MTP and DFlash2 then match plain text on 4 of 4 prompts. Measure its speed cost at M = 2 to 4 before recommending it. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li><b>I1/0002 note:</b> the vectorised <code>dsv4_hc_pre</code> is not row-invariant (SIMD body with <code>ggml_v_sigmoid</code>, scalar tail with libm <code>expf</code>, thread split over a flat index that depends on M). A fix: make the tail use the same vector code. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li><b>A gate test:</b> <code>exact.cpp</code> (330 lines, public C API) compares M-token decode with M one-token decodes, bitwise, in under 5 minutes on a 0.6B model. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li>Credit: the problem statement, the patch series and the tooling behind this are Vortiago's work in PR #19. Reproduction data is in <a class="t" href="verify-exactness-data/">[verify-exactness-data]</a>.</li>
+</ul>
+
+<h2>Next round</h2>
+<p><b>Open from today's measurements:</b></p>
+<ol>
+<li><b>Speed cost of the exact verify path:</b> time of M-column blocks for M = 2 to 4, tinyBLAS on against off. This decides whether opening (a) is cheap. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li><b>Root cause of the non-invariance at M = 8 and above</b> (Q6_K and IQ3_XXS matmuls, with the sgemm path off). <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li><b>ubatch 512 against 1024 in a quiet window</b>, same alternating order. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li><b>Spill to disk on displacement for <code>--cache-disk</code></b> (needs <code>--cache-ram</code> below 350 MB), plus the router's own overhead. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li>Run <code>exact.cpp</code> on a CUDA build and flip flash attention and matmul paths one at a time. This turns the CUDA prediction into a measurement. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+</ol>
+<p><b>PoC order</b> (the expert-routing tracer is done for decode; prompt-time routing and the cache simulator remain):</p>
+<ol>
+<li>GGUF view plus a cargo-fuzz target, with the advisory files as regression corpus. <a class="t" href="design-survey.md">[design-survey]</a></li>
+<li>Row-invariant CPU matvec for M = 1 to 8: the bitwise test now exists (<code>exact.cpp</code>); timing against M separate 1-column calls is still needed. <a class="t" href="spec-decoding.md">[spec-decoding]</a> <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li>Metal matvec for M = 1 to 8, to measure verify cost on the real GPU. <a class="t" href="spec-decoding.md">[spec-decoding]</a></li>
+<li>Expert cache simulator on the traces, with the SSD's random-read speed measured first. <a class="t" href="moe-and-quants.md">[moe-and-quants]</a> <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+</ol>
+
+<div class="box ok">
+<h3>What we reuse from Vortiago's llama-arbiter</h3>
+<ul>
+<li><b>Replay bench and live "belief" tests</b>: the most portable asset; they become the engine's acceptance tests. <a class="t" href="arbiter-tricks-and-kv.md">[arbiter-tricks-and-kv]</a></li>
+<li><b>Verify-step work</b>: 4-token verify on Qwen4-35B-A3B 37.7 to 30.0 ms (commit text, CUDA/CPU box, not re-measured). Trimmed draft head (+4% to +6%). Per-row draft count. <a class="t" href="spec-decoding.md">[spec-decoding]</a></li>
+<li><b>Gumbel-coupled drafts</b>: +7.2% at temperature 1 and reproducible sampled runs. <a class="t" href="spec-decoding.md">[spec-decoding]</a></li>
+<li><b>Instrumentation and negatives list</b>: per-position acceptance, per-width step time, ABBA-order A/B harness, and the do-not-repeat list (adaptive depth +0.1% to +0.9%, GPU MoE expert cache 21% to 42% slower). <a class="t" href="spec-decoding.md">[spec-decoding]</a></li>
+<li><b>Cache findings</b>: checkpoint spacing, 99.6% of restores took the third newest checkpoint or newer, park floor and scoring. <a class="t" href="arbiter-tricks-and-kv.md">[arbiter-tricks-and-kv]</a></li>
+<li>Caveat: about 26 of the 51 core patches target a host-RAM MoE box and do not transfer to the Mac. They are a benchmark catalogue, not code to port. <a class="t" href="arbiter-tricks-and-kv.md">[arbiter-tricks-and-kv]</a></li>
+</ul>
+</div>
+
+<div class="box bad">
+<h3>Open conflicts between reports</h3>
+<p class="small">Where reports disagree, the report's version is shown here and used above.</p>
+<p class="small"><b>Settled by today's measurements and removed from this list:</b> "MTP gives only 7% on the Mac" (the 7% came from a no-draft baseline of n=2; measured now: +45% to +60% on code and JSON, about 0 on prose). <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></p>
+<ol>
+<li><b>Verify step time.</b> <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a>: about 139 ms, 3.0 tokens per step, median over all clients. <a class="t" href="workload.md">[workload]</a>: 158 ms mean, 3.4 tokens per step, OpenCode only. The brief paired 139 ms with 3.4; those come from different sets. The 50 ms plain step has n=2. Measured today with 6 requests per cell: about 65 ms plain, about 125 ms at n=2, 150 to 190 ms at n=3, so the plain step is nearer 65 ms than 50 ms. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li><b>Cause of the verify gap.</b> The brief says kernel efficiency. <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a> lists four unmeasured candidates: expert gather at tiny token counts, recurrent rollback bookkeeping, page-ins of the mmapped table under swap, GPU contention. <a class="t" href="workload.md">[workload]</a> adds that part is extra expert bytes. Expert share is 16% for one token but about 43% of bytes in a 4-token verify <em class="f">derived</em> from 4.03 GB vs 2.29 GB dense. Kernel efficiency stays an inference.</li>
+<li><b>Plain decode speed on the Mac.</b> Earlier daily use showed 20 to 22 tok/s; today's no-draft cells show 14 to 16 tok/s. The load average was 3 to 9 during those cells and a CPU-heavy job from another session was running. The load is the likely cause; it was not isolated. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li><b>GPU memory cap on a 24 GB Mac.</b> <a class="t" href="moe-and-quants.md">[moe-and-quants]</a> quotes 16 to 18 GiB default (third-party tables). <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a> measured 21.5 GB recommended max. Kept the measured value.</li>
+<li><b>Expert bytes.</b> 13.2 GiB routed experts and 2.70 GB per token <a class="t" href="moe-and-quants.md">[moe-and-quants]</a> vs 13.6 GiB and 2.75 GB <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a>. Likely the 0.45 GiB MTP block (guess).</li>
+<li><b>N-gram drafting.</b> <a class="t" href="spec-decoding.md">[spec-decoding]</a> lists it as drafter 1, default on but gated. <a class="t" href="workload.md">[workload]</a> and the arbiter A/B say: fallback only, or inside tool-call arguments. Kept the measured version.</li>
+<li><b>AMD path.</b> <a class="t" href="kernel-languages.md">[kernel-languages]</a> plans hipRTC for AMD with Vulkan as fallback; the desktop has no HIP runtime. <a class="t" href="hw-desktop.md">[hw-desktop]</a> On other AMD chips Vulkan decodes 1.2x to 1.5x faster than ROCm but prefill is 0.47x (Strix Halo). <a class="t" href="kernel-languages.md">[kernel-languages]</a> The engine may need both paths, or Vulkan-first if a portable matrix path closes the gap.</li>
+<li><b>Rust vs C kernel gap.</b> Headline "0 to 3%"; first run in the table shows 14% on Q4_0, runs 2 and 3 tie. <a class="t" href="experiments.md">[experiments]</a></li>
+</ol>
+</div>
+
+<div class="box">
+<h3>Derived or unverified claims in this report</h3>
+<ul>
+<li>16% expert share, 43% in a verify step: derived. 82% prefill share without cache: derived (4,400 s at 120 tok/s).</li>
+<li>Nothing was measured on NVIDIA. AMD numbers are the arbiter's earlier desktop runs; the controlled desktop benchmark was skipped. <a class="t" href="hw-desktop.md">[hw-desktop]</a></li>
+<li>Cost of row-invariant kernels in our own code: not measured anywhere. The exact path in llama.cpp (tinyBLAS off) is also unmeasured for speed. PoC 2 and 3 measure it. <a class="t" href="spec-decoding.md">[spec-decoding]</a> <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li>Exactness results are CPU only (Zen 3, AVX2): one model heavily tested, 4 prompts for the end-to-end text check. No CUDA or Metal run; the CUDA claim is a prediction. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+<li>Mac quick wins: small samples (6 requests per MTP cell, one resume cycle per cache variant, one prompt per routing trace). The first pass ran under load 17 to 29; treat differences below about 15% as noise. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+<li>Expert locality is decode-only for one prompt per type. Random-row page-fault cost of the embedding table is not measured. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a> <a class="t" href="moe-and-quants.md">[moe-and-quants]</a></li>
+<li>Self-reported speedups (uzu, BaseRT, Splash, DFlash, vendor MoE engines) were not reproduced. <a class="t" href="design-survey.md">[design-survey]</a> <a class="t" href="spec-decoding.md">[spec-decoding]</a></li>
+<li>Rust engine comparison: 0.5B model on a shared Mac (load 6 to 100); CPU numbers vary 2x to 10x between runs. <a class="t" href="experiments.md">[experiments]</a> Metal compile times also on a loaded machine, no kernel dispatched. <a class="t" href="kernel-languages.md">[kernel-languages]</a></li>
+<li>Apple spec figures (100 GB/s, 3.6 TFLOPS), the desktop INT8 peak (83 TOPS) and "RDNA2 has no matrix units" are from memory or arithmetic, not re-checked. <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a> <a class="t" href="hw-desktop.md">[hw-desktop]</a></li>
+<li>Whether the 2026 CVE surge is more bugs or more scanning is unknown. <a class="t" href="landscape.md">[landscape]</a> Workload data covers two days and one machine. <a class="t" href="workload.md">[workload]</a></li>
+</ul>
+</div>
+
+<h2>Appendix: five key findings per report</h2>
+<details><summary>landscape: Rust engines and rewrite history</summary><div class="in"><ol>
+<li>No Rust engine replaced llama.cpp. mistral.rs: 7.9k stars, 104 contributors, 46 merged PRs in 90 days. llama.cpp: 139k stars, 2,470 contributors, 2,413 merged PRs.</li>
+<li>Rust speed claims are CUDA-only and self-reported. rav1d (shares dav1d assembly) is 5% to 9% slower; rav1d-safe 1.6x to 2.8x slower.</li>
+<li>About 66 NVD CVEs, about 52 memory-corruption class; 13 GHSAs. mistral.rs has 6 advisories, all logic-level.</li>
+<li>rustformers/llm was archived in 2024 after GGUF landed. #23283 closed as a joke; ggml#1609 unanswered after four months.</li>
+<li>Best path: incremental, at the edges (GGUF parser, server, graph/allocator) behind the C API. Kernels stay. <a class="t" href="landscape.md">[landscape]</a></li>
+</ol></div></details>
+<details><summary>anatomy: what a rewrite involves</summary><div class="in"><ol>
+<li>About 327k host-side lines to port; about 170k kernel lines stay in their own languages.</li>
+<li>13 GHSAs: GGUF 5, RPC 4, vocab 3, server 1. Safe Rust: 8 yes, 5 partly, 0 no, mostly as a panic.</li>
+<li>5,983 commits and 1,213 authors in 12 months; about 680 commits per month in the last 4 months vs about 360 in early 2026.</li>
+<li>Stable Rust lacks i8mm, SVE, AMX, RISC-V vector (nightly only). <code>llama.h</code> changed in 82 commits per year.</li>
+<li>Incremental path: GGUF reader (1.7k lines), RPC (5.1k), server (35k); then stop. No fuzz harness in the tree. <a class="t" href="anatomy.md">[anatomy]</a></li>
+</ol></div></details>
+<details><summary>experiments: llama.cpp vs Rust on the M2</summary><div class="in"><ol>
+<li>Rust NEON q4_0/q8_0 dot within 0 to 3% of C once fused multiply-add is matched.</li>
+<li>Safe scalar Rust 11x (Q4_0) and 2.3x (Q8_0) slower; <code>std::simd</code> about 2.5x slower because it has no <code>sdot</code>.</li>
+<li>Bounds checks: 6% to 7% on Q4_0, 0% on Q8_0.</li>
+<li>End to end on Metal: llama.cpp prefill 2.7x candle; decode 1.2x on Q4_K_M, parity on Q8_0. CPU Q4_K_M: 7x prompt, 2.4x decode vs Rust engines. Kernel maturity, not language.</li>
+<li>Measurement is poor: load average 6 to 100; mistral.rs Metal did not build (no Metal toolchain). <a class="t" href="experiments.md">[experiments]</a></li>
+</ol></div></details>
+<details><summary>design-survey: ideas to adopt</summary><div class="in"><ol>
+<li>Decode is bandwidth bound. llama.cpp reaches 57% to 89% of bandwidth on Apple; headroom 1.15x to 1.35x dense, 1.5x to 2.5x small and MoE <em class="f">derived</em>.</li>
+<li>Pure compilers are far behind: tinygrad about 4 vs about 74 tok/s (M4 Pro), 3.84 vs 110 to 130 on a MoE.</li>
+<li>A small engine is possible: calm, 3,036 lines, 85% to 92% of bandwidth on one GPU.</li>
+<li>Ranked ideas: speculative decoding, validated GGUF view, op IR with reference ops, record-and-replay decode, models as data, prefix cache.</li>
+<li>Safety: checked size type, limits before allocation, fuzzing from day one, no RPC, drop privileges. <a class="t" href="design-survey.md">[design-survey]</a></li>
+</ol></div></details>
+<details><summary>hw-mac-m2: Mac M2 24 GB profile</summary><div class="in"><ol>
+<li>Prefill about 115 tok/s vs 400 to 500 ceiling (3.5x to 4.5x headroom). Decode 22 vs 33 (1.5x).</li>
+<li>Metal is not the limit: a small dense Q4_K model hits 80% of the 3.43 TFLOPS matrix peak. GPU reads 88 to 92 GB/s, CPU about 55.</li>
+<li>Prefill is 13% to 19% of agent time because 95% of prompt tokens are cached; without cache about 82%. Cold 9k to 11k prompt: 84 to 130 s.</li>
+<li>Restoring saved state: 0.2 to 0.3 s for 400 to 580 MB vs 44 s to rebuild. State is 45 to 70 KB per token.</li>
+<li>MTP: 21.7 vs 20.2 tok/s (n=2 baseline; superseded by the measured A/B in quickwins-mac). Verify step 139 ms vs 50 ms plain. Memory is tight. <a class="t" href="hw-mac-m2.md">[hw-mac-m2]</a></li>
+</ol></div></details>
+<details><summary>hw-desktop: Ryzen 5600X + RX 6800 XT profile</summary><div class="in"><ol>
+<li>Prefill is GPU compute bound, decode GPU bandwidth bound; CPU reads only about 30 GB/s vs 512 GB/s on the GPU.</li>
+<li>Decode of the 27B ternary model: 41.5 tok/s, 62% of a 65 to 68 ceiling. MTP: 54.1 in the probe, 74.7 in agent runs.</li>
+<li>Prefill 420 tok/s is 22.7 TFLOPS <em class="f">derived</em>, 55% of FP16 peak. RDNA2 has no matrix units.</li>
+<li>82.5% of prompt tokens came from cache; busy time 92% decode, 8% prefill (small sample).</li>
+<li>Runs on Vulkan/RADV, no ROCm. MoE offload is limited by PCIe staging; DRAM reads only 29 to 31 GB/s vs 51.2 spec. Controlled benchmark skipped. <a class="t" href="hw-desktop.md">[hw-desktop]</a></li>
+</ol></div></details>
+<details><summary>workload: what the real workload looks like</summary><div class="in"><ol>
+<li>Agentic coding: median 14k-token prompt, 95% cached, about 220 tokens written; generate is about 80% of compute.</li>
+<li>532k prompt tokens arrived, 26k were prefilled. Without cache prefill would be about 4,400 s instead of 219 s.</li>
+<li>Per step (158 ms): 74% GPU wait, 18% MTP draft, 6% submit. Host work about 2%.</li>
+<li>N-gram simulation: 1.45 to 1.6 tokens per step on agent turns vs 3.4 for MTP. In tool-call arguments 2.5 to 3.6. Thinking is 45% of output and gets 1.18.</li>
+<li>Data is thin (58 real requests, 7 agent conversations). Seven logging additions listed. <a class="t" href="workload.md">[workload]</a></li>
+</ol></div></details>
+<details><summary>spec-decoding: MTP, DFlash, DFlash2, exactness</summary><div class="in"><ol>
+<li>Start with MTP; DFlash2 as a plug-in later (+8% to +10% on Strix Halo, 9% to 11% slower on the arbiter's CUDA box).</li>
+<li>Chain first, tree-ready API. Trees: +2% to +10% at best, worse on tool-agent prompts.</li>
+<li>Greedy speculative output differs from plain decode in every tested llama.cpp backend, because verify rows use different kernels. Fix: row-invariant forward pass. Retrofits cost about 12% or 0.68x to 0.94x.</li>
+<li>Draft length cap 3 by a break-even rule; switch drafting off when it loses (DFlash 0.69x on an essay). Adaptive depth alone: +0.1% to +0.9%.</li>
+<li>Reuse from arbiter: Gumbel coupling, trimmed draft head, step-time instrumentation. First PoC: CPU row-invariant matvec. <a class="t" href="spec-decoding.md">[spec-decoding]</a></li>
+</ol></div></details>
+<details><summary>kernel-languages: kernel source and install-time compile</summary><div class="in"><ol>
+<li>No single source hits 90% on all four kernels. Vulkan vs CUDA: decode 0.91 to 1.04 on NVIDIA; prefill 0.47 to 0.90; flash attention 0.33 to 0.9; MoE gather prefill 0.76 to 0.83.</li>
+<li>Recommended: shared C++-subset source plus per-vendor headers of about 300 lines, runtime-compiled; Vulkan GLSL as fallback.</li>
+<li>CubeCL is alpha with no k-quant kernels; Slang, Triton, TileLang and Mojo are not v1 material.</li>
+<li>Metal on the M2: pipelines 14 to 57 ms cold, 1 ms warm; binary archive reload 0.2 ms for 8 pipelines. llama.cpp merged on-demand Vulkan shader compile on 2026-12-14.</li>
+<li>Cache key = device + toolchain + source hash; verify checksums; compile nothing after the first token. <a class="t" href="kernel-languages.md">[kernel-languages]</a></li>
+</ol></div></details>
+<details><summary>moe-and-quants: MoE on small memory and quant formats</summary><div class="in"><ol>
+<li>26.75 GiB file: 10.7 GiB embedding table paged by row, 16.0 GiB hot (13.2 experts, 2.4 always-active, 0.45 MTP).</li>
+<li>Per token 2.51 GiB read: experts 16%, always-active 84%. Ceiling about 37 tok/s at 100 GB/s, about 26 at 70% <em class="f">derived</em>.</li>
+<li>Expert cache: recency (LRU) over pinning; <code>pread</code> slabs over mmap (5x on cold data); no prefetch in v1; overlap pays on discrete GPUs, not on Apple.</li>
+<li>7 quant types plus 3 float types for the target; 8 quants cover all UD files seen. Codebook formats run slower on Apple (IQ1_M 1.36x slower than Q2_K).</li>
+<li>No routing statistics for Qwen4-35B-A3B existed; the tracer is the first PoC (now run for decode, see quickwins-mac). <a class="t" href="moe-and-quants.md">[moe-and-quants]</a></li>
+</ol></div></details>
+<details><summary>arbiter-tricks-and-kv: arbiter inventory and KV design</summary><div class="in"><ol>
+<li>Arbiter's idea (a conversation's cache outlives its slot) is partly upstream now: <code>--cache-disk</code> (PR #32303) is in the pin. A/B first.</li>
+<li>Not upstream: conversation pinning, shared openings, prefill/generate handoff, typed one-token questions, card sharing, replay bench.</li>
+<li>About 4.2k of 8.4k router lines choreograph a cache the server does not expose; about 26 of 51 core patches serve a host-RAM MoE box.</li>
+<li>KV design: pages, radix index, write-behind, three payload kinds. A 113 MiB checkpoint equals about 3,100 tokens of KV, so checkpoint by utility, not on a fixed grid.</li>
+<li>KV quantization: f16 default for hybrids, q8/q8 with rotation as the safe tier, never below 8 bits for recurrent state. <a class="t" href="arbiter-tricks-and-kv.md">[arbiter-tricks-and-kv]</a></li>
+</ol></div></details>
+<details><summary>quickwins-mac: measured quick wins on the Mac</summary><div class="in"><ol>
+<li>ubatch 256 to 512: prefill +51% (2k) and +29% (8k) in a quiet re-run, 54 MiB more compute buffer. 1024 and 2048 gave no clear further gain but were not re-run quietly.</li>
+<li>MTP: +45% to +60% on code and JSON, about 0 on prose. Acceptance 93% JSON, 83% to 90% code, 32% to 45% prose. n-max 2 ties 3 on code and JSON and wins on prose. Step: about 65 ms off, 125 ms n=2, 150 to 190 ms n=3.</li>
+<li>Resuming a displaced 8k conversation: upstream RAM cache 0.15 s, disk cache after restart 0.52 s, arbiter save and restore 0.36 s, cold 46 to 85 s. Equal speed; the difference is about 350 MB of RAM per conversation.</li>
+<li>Expert routing, per-layer LRU hit rate at 12.5% / 25% / 50% of experts: code 66 / 81 / 93%, prose 77 / 90 / 98%. LRU matches or beats the best fixed set on code. Layers range from 30% to 92% at the smallest size.</li>
+<li><code>CAPTURE</code> writes every request body as readable text, default umask, last 24 per conversation. Off. Noise warning: another job pushed load to 17 to 29 in the first pass. <a class="t" href="quickwins-mac.md">[quickwins-mac]</a></li>
+</ol></div></details>
+<details><summary>verify-exactness: why greedy MTP and DFlash2 text departs from plain</summary><div class="in"><ol>
+<li>Verify rows are not bit-equal to one-token decode for any M from 2 to 16 on Qwen4-35B-A3B (0 of 32 rows). 58% to 70% of the state bytes differ after a block.</li>
+<li>Departures happen only at near-ties (probability gap 0.001 to 0.105). MTP and DFlash2 leave at the same token with the same wrong pick, so the drafter does not matter.</li>
+<li>Cause on x86: <code>llamafile_sgemm</code> refuses one column, so decode uses <code>ggml_vec_dot</code> and M of 2 or more uses tinyBLAS. First differing op: the F32 MoE router matmul. With <code>-DGGML_LLAMAFILE=OFF</code>, M = 2 to 7 are bit-identical and MTP and DFlash2 text equals plain on 4 of 4 prompts. M = 8 and up still differ, cause not found.</li>
+<li>Arbiter I1/0002 adds its own non-invariance (SIMD body against libm tail, thread split by flat index). A dense 0.6B control is exact at every M, so the accept and rollback code is exact.</li>
+<li>CUDA is predicted to diverge (flash-attention kernel choice, F32/F16 matmul path, MMVQ warp count); nothing run on a GPU. Cost of the exact path is not measured. <a class="t" href="verify-exactness.md">[verify-exactness]</a></li>
+</ol></div></details>
+<details><summary>plan: scope and owner decisions</summary><div class="in"><ol>
+<li>Goal: find out whether an engine inspired by llama.cpp can be simpler, safer and as fast, with a design report and a small Rust PoC measured on the M2.</li>
+<li>Owner decisions: Mac (ARM + Metal), NVIDIA and AMD as backend modules; kernels compiled for the machine at install or first run; Rust host code; dense Llama/Qwen plus MoE (Qwen A3B type).</li>
+<li>Steps: design survey, experiments, architecture design, PoC, this report.</li>
+<li>Done means: design.md, a PoC that builds and matches llama.cpp tokens, a fuzz run, a benchmark table. None of these are among the reports reviewed.</li>
+<li>NVIDIA and AMD are design-only this round. No pushes, no new remotes. <a class="t" href="plan.md">[plan]</a></li>
+</ol></div></details>
+
+<h2>Sources</h2>
+<p class="small">All reports are in this folder. Tags above link here.</p>
+<ul>
+<li><a class="t" href="plan.md">plan.md</a>: scope and owner decisions</li>
+<li><a class="t" href="landscape.md">landscape.md</a>: Rust engines and rewrite history</li>
+<li><a class="t" href="anatomy.md">anatomy.md</a>: what a rewrite involves</li>
+<li><a class="t" href="experiments.md">experiments.md</a>: llama.cpp against Rust on the M2</li>
+<li><a class="t" href="design-survey.md">design-survey.md</a>: ideas to adopt</li>
+<li><a class="t" href="hw-mac-m2.md">hw-mac-m2.md</a>: Mac M2 24 GB profile</li>
+<li><a class="t" href="hw-desktop.md">hw-desktop.md</a>: Ryzen 5600X and RX 6800 XT profile</li>
+<li><a class="t" href="workload.md">workload.md</a>: the real workload</li>
+<li><a class="t" href="spec-decoding.md">spec-decoding.md</a>: MTP, DFlash, DFlash2, exactness</li>
+<li><a class="t" href="kernel-languages.md">kernel-languages.md</a>: kernel source and install-time compile</li>
+<li><a class="t" href="moe-and-quants.md">moe-and-quants.md</a>: MoE on small memory and quant formats</li>
+<li><a class="t" href="arbiter-tricks-and-kv.md">arbiter-tricks-and-kv.md</a>: arbiter inventory and KV design</li>
+<li><a class="t" href="quickwins-mac.md">quickwins-mac.md</a>: measured quick wins on the Mac (new, 2026-12-17)</li>
+<li><a class="t" href="verify-exactness.md">verify-exactness.md</a>: batch non-invariance of speculative verify, CPU (new, 2026-12-17)</li>
+<li><a class="t" href="verify-exactness-data/">verify-exactness-data/</a>: test program, drivers and raw result lines for the exactness report</li>
+</ul>
+
+</main>
+</body>
+</html>
