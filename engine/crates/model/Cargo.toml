@@ -1,0 +1,13 @@
+[package]
+name = "model"
+description = "Architectures as config rows plus a small block library."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+gguf.workspace = true
+engine-core.workspace = true
+
+[dev-dependencies]
+mapped.workspace = true

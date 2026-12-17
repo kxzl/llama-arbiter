@@ -1,0 +1,9 @@
+[package]
+name = "mapped"
+description = "The one place that maps a file into memory. The only unsafe in the loader path."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+memmap2.workspace = true

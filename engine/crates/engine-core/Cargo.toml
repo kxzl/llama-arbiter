@@ -1,0 +1,9 @@
+[package]
+name = "engine-core"
+description = "Op set, CPU reference ops, quant blocks."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+gguf.workspace = true

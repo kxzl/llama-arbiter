@@ -29,3 +29,13 @@ Find out whether a fresh engine, inspired by llama.cpp, can be simpler, safer an
 
 ## Prod changes
 None. Everything is local files under `~/git/llama-rust-research/` and clones in `~/git/`. No pushes, no new remote repos.
+
+## Round 2 (started 2026-12-17, owner "go")
+Code lives on branch research/own-engine: `engine/` (Cargo workspace) and `engine-experiments/` (standalone crates). Pushed to the fork when a phase is done.
+
+Phase 1, in parallel:
+- A (Opus, hard design): `design.md` + `engine/` skeleton: validated zero-copy GGUF view with cargo-fuzz target, core op set with CPU reference ops, Qwen2 dense model as config + block library, tokenizer, greedy CPU decode matching llama.cpp tokens on Qwen2.5-0.5B Q8_0.
+- B (Sonnet): `engine-experiments/rowinv-cpu`: Q8_0 and Q4_K matvec for M=1..8 that is bit-identical across M, timed against M separate M=1 runs and a fastest non-invariant version.
+- C (Sonnet): `engine-experiments/metal-verify`: runtime-compiled MSL matvec (Q8_0, Q4_K) for M=1..8 with function-constant specialisation and an on-disk pipeline cache; measure verify cost per extra row and row-invariance on the M2 GPU.
+
+Phase 2 (Opus, after phase 1): Metal backend in `engine/` from C's kernels, the decode loop recorded once and replayed, tok/s vs llama-bench on the same file, then n-gram/MTP verify primitive if time allows. MoE stays design-only this round.

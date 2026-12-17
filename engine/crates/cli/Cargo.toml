@@ -1,0 +1,17 @@
+[package]
+name = "cli"
+description = "Greedy generation from a GGUF file on the CPU."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "engine"
+path = "src/main.rs"
+
+[dependencies]
+gguf.workspace = true
+mapped.workspace = true
+engine-core.workspace = true
+model.workspace = true
+tokenizer.workspace = true

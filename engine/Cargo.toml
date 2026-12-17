@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/gguf", "crates/mapped", "crates/engine-core", "crates/model", "crates/tokenizer", "crates/cli"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+gguf = { path = "crates/gguf" }
+mapped = { path = "crates/mapped" }
+engine-core = { path = "crates/engine-core" }
+model = { path = "crates/model" }
+tokenizer = { path = "crates/tokenizer" }
+memmap2 = "0.9"
+
+[profile.release]
+debug = 1
+codegen-units = 1
+lto = "thin"

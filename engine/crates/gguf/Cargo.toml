@@ -1,0 +1,8 @@
+[package]
+name = "gguf"
+description = "Validated zero-copy GGUF view. No unsafe, no dependencies."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -1,0 +1,12 @@
+[package]
+name = "tokenizer"
+description = "Byte-level BPE from GGUF metadata, Qwen2 pre-tokenizer."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+gguf.workspace = true
+
+[dev-dependencies]
+mapped.workspace = true
